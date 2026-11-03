@@ -129,6 +129,7 @@ def classify_gaps(lines, expected_word_gaps):
             all_gaps.append(gap)
     for gap in sorted(all_gaps, key=lambda g: -g["width_px"])[:max(0, expected_word_gaps)]:
         gap["kind"] = "word"
+    
 
 
 def split_words(lines, text_words):
