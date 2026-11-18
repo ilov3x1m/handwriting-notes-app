@@ -335,11 +335,29 @@ RENDER_INDENT_PT_PER_SPACE = 6      # each leading space of a line indents it th
 RENDER_MAX_INDENT_FRACTION = 0.5    # indentation never exceeds this fraction of the line width
 RENDER_BULLET_GAP_PT = 8            # gap between a bullet marker and its text
 
+# --- Images inside the handwritten pages (images.py, render.py) ---
+IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")   # checked from the file's real contents, never from its name
+IMAGE_MAX_BYTES = 25 * 1024 * 1024
+IMAGE_MAX_PIXELS = 60_000_000             # larger pictures are refused (memory), not silently shrunk
+# Preset widths as a fraction of the space between the margins (after the image's own side margin).
+IMAGE_SIZE_PRESETS = {"small": 0.25, "medium": 0.5, "large": 0.75, "fit": 1.0}
+IMAGE_SIZE_LABELS = {"small": "Small", "medium": "Medium", "large": "Large", "fit": "Fit to page width",
+                     "custom": "Custom"}
+IMAGE_DEFAULT_SIZE = "medium"
+IMAGE_PAD_PT = 3                  # clear space kept between an image and the ruled lines around it
+IMAGE_MAX_SIDE_MARGIN_PT = 60
+IMAGE_MAX_SPACE_LINES = 3         # most blank ruled lines that can be left above or below an image
+IMAGE_MIN_DPI = 150               # below this, small labels start to look soft: warn
+IMAGE_MAX_DPI = 300               # above this the picture is reduced (LANCZOS) so the PDF stays a sensible size
+
 # ---------------------------------------------------------------------------
 # Streamlit app (app.py, app_core.py)
 # ---------------------------------------------------------------------------
 APP_ALLOWED_UPLOADS = (".pptx", ".pdf")
+APP_ALLOWED_IMAGE_TYPES = ("png", "jpg", "jpeg", "webp")   # file picker filter; the contents are checked too
 APP_MAX_UPLOAD_MB = 50
+APP_MAX_IMAGES = 30                 # images in one document
+APP_MAX_IMAGES_TOTAL_MB = 150       # all pictures of one document together (they are kept in memory)
 APP_DEFAULT_SEED = 7                # same text + same seed = identical handwriting
 APP_PREVIEW_DPI = 100               # page previews are drawn at this resolution
 APP_PROFILE_NAME_MAX = 32

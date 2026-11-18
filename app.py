@@ -14,6 +14,7 @@ import streamlit as st
 
 import app_core as core
 import config
+import images as image_tools
 
 st.set_page_config(page_title="Handwritten Notes", page_icon=str(Path(__file__).with_name("icon.png")), layout="wide", initial_sidebar_state="collapsed")
 
@@ -67,7 +68,8 @@ def start_state():
                 "busy": False, "created": None, "cleaned": False,
                 "confirm_reextract": False, "profile_file": None,
                 "notes_uploader_shown": False, "profile_uploader_shown": False,
-                "notes_upload_had_file": False, "profile_upload_had_file": False}
+                "notes_upload_had_file": False, "profile_upload_had_file": False,
+                "images": [], "image_counter": 0, "image_uploader_n": 0}
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
     if not st.session_state["cleaned"]:
@@ -124,7 +126,8 @@ def show_error(error, headline="Something went wrong"):
 def reset_job():
     """Forget the current document, its text and its result, and delete its temporary folder."""
     core.cleanup_workspace(st.session_state["workspace"])
-    st.session_state.update(workspace=None, extraction=None, source_sha=None, result=None, confirm_reextract=False)
+    st.session_state.update(workspace=None, extraction=None, source_sha=None, result=None, confirm_reextract=False,
+                            images=[], image_uploader_n=st.session_state.get("image_uploader_n", 0) + 1)
     for key in ("notes_text", "preview_page"):
         st.session_state.pop(key, None)
         st.session_state.pop("kept_" + key, None)
@@ -318,7 +321,7 @@ def generate(extraction, profile, text, verdict):
                    "Fix the problem shown above to turn this button on.")
     if st.button("Generate handwritten PDF", type="primary", disabled=disabled):
         current = st.session_state["result"]
-        fingerprint = core.text_fingerprint(text)
+        fingerprint = core.document_fingerprint(text, st.session_state["images"])
         if current and (current["profile"], current["seed"], current["text_hash"]) == (profile, seed, fingerprint):
             st.info("These pages are already up to date. See the preview below.")
             return
@@ -329,7 +332,7 @@ def generate(extraction, profile, text, verdict):
                 st.write("Checking the handwriting profile...")
                 st.write("Rendering handwritten pages...")
                 try:
-                    result = core.generate_pdf(st.session_state["workspace"], profile, text, seed)
+                    result = core.generate_pdf(st.session_state["workspace"], profile, text, seed, st.session_state["images"])
                 except Exception as error:
                     failure = core.as_app_error(error)
                     status.update(label="The PDF could not be made", state="error", expanded=True)
@@ -357,14 +360,15 @@ def preview_and_download(extraction, profile, text):
     if not result:
         return
     st.subheader("5. Preview and download")
-    current = (profile, st.session_state.get("seed"), core.text_fingerprint(text))
+    current = (profile, st.session_state.get("seed"), core.document_fingerprint(text, st.session_state["images"]))
     up_to_date = (result["profile"], result["seed"], result["text_hash"]) == current
     count = result["page_count"]
     if up_to_date:
-        st.success(f"Your notes are ready: **{count}** page{'s' if count != 1 else ''} "
+        pictures = f", with {result['images']} image{'s' if result['images'] != 1 else ''}" if result.get("images") else ""
+        st.success(f"Your notes are ready: **{count}** page{'s' if count != 1 else ''}{pictures} "
                    f"(reMarkable 2 size, {config.PAGE_WIDTH:g} x {config.PAGE_HEIGHT:g} pt).")
     else:
-        st.warning("The text, handwriting or seed has changed since this PDF was made. "
+        st.warning("The text, images, handwriting or seed has changed since this PDF was made. "
                    "Press **Generate handwritten PDF** again to update it. The download is hidden until then.")
     for message in result["warnings"]:
         st.warning(message)
@@ -383,6 +387,162 @@ def preview_and_download(extraction, profile, text):
     right.button("Next page", on_click=next_page, args=(count,), disabled=count == 1, width="stretch")
 
 
+# ---------------------------------------------------------------------------
+# Images (graphs, diagrams, pictures) between the handwritten lines
+# ---------------------------------------------------------------------------
+
+def bound(entry, field, key):
+    """Make sure widget `key` holds this entry's value (Streamlit forgets widgets that were not drawn)."""
+    if key not in st.session_state:
+        st.session_state[key] = entry[field]
+
+
+def clear_image_widgets(entry_id):
+    for key in [k for k in st.session_state if str(k).startswith(f"img{entry_id}_")]:
+        del st.session_state[key]
+
+
+def remove_image(entry_id):
+    st.session_state["images"] = [e for e in st.session_state["images"] if e["id"] != entry_id]
+    clear_image_widgets(entry_id)
+
+
+def add_image(filename, data, after_line):
+    """Button callback: put the uploaded picture into the document and empty the uploader for the next one."""
+    state = st.session_state
+    try:
+        core.check_image_budget(state["images"], len(data))
+        entry = core.make_image_entry(state["image_counter"] + 1, filename, data, after_line)
+    except core.AppError as error:
+        state["image_error"] = error
+        return
+    state["image_counter"] += 1
+    state["images"].append(entry)
+    state["image_uploader_n"] += 1
+    state.pop("image_error", None)
+
+
+def position_widget(key, choices, current):
+    """Where the picture goes: a list of 'After line N: ...' spots.
+
+    The widget's key carries a short fingerprint of the labels. Streamlit's drop-down keeps showing the OLD
+    label for the chosen spot when only the label text changes (the person edited that line), so a changed
+    label list gets a fresh widget, started at the same spot. Earlier versions of the key are removed.
+    """
+    numbers = [n for n, _ in choices]
+    labels = dict(choices)
+    version = hashlib.sha256("|".join(labels[n] for n in numbers).encode()).hexdigest()[:8]
+    full = f"{key}_{version}"
+    for old in [k for k in st.session_state if str(k).startswith(key + "_") and k != full]:
+        if full not in st.session_state and st.session_state[old] in numbers:
+            st.session_state[full] = st.session_state[old]            # carry the choice over
+        del st.session_state[old]
+    if st.session_state.get(full) not in numbers:
+        st.session_state[full] = current if current in numbers else numbers[-1]
+    return st.selectbox("Where it goes", numbers, format_func=labels.get, key=full,
+                        help="The picture is placed after this line, and the handwriting carries on below it.")
+
+
+def current_position(key, entry):
+    """The spot chosen in this entry's drop-down right now (the drop-down's key has a changing suffix)."""
+    for name in st.session_state:
+        if str(name).startswith(key + "_"):
+            return st.session_state[name]
+    return entry["after_line"]
+
+
+def image_card(entry, number, choices):
+    """Controls and a preview for one picture. Changes are copied back into the entry every run."""
+    eid, key = entry["id"], lambda name: f"img{entry['id']}_{name}"
+    for field, name in (("size", "size"), ("width_pct", "width"), ("max_height_pct", "maxh"),
+                        ("align", "align"), ("side_margin_pt", "margin"), ("space_above", "above"),
+                        ("space_below", "below"), ("white_background", "white")):
+        bound(entry, field, key(name))
+    spot = current_position(key("pos"), entry)             # read first, so the header never lags a choice behind
+    label = dict(choices).get(spot, f"After line {spot}")
+    with st.expander(f"Image {number}: {entry['name']}  ·  {label.split(':')[0]}", expanded=True):
+        loaded = core.decode_image(entry)
+        st.image(image_tools.preview_png(loaded), width="stretch", caption=entry["name"],
+                 alt=f"Preview of the picture {entry['name']}")
+        entry["after_line"] = position_widget(key("pos"), choices, entry["after_line"])
+        entry["size"] = st.radio("Size", list(config.IMAGE_SIZE_LABELS), format_func=config.IMAGE_SIZE_LABELS.get,
+                                 key=key("size"), horizontal=True,
+                                 help="Small, Medium and Large are a quarter, half and three quarters of the width "
+                                      "between the margins. The picture's shape is always kept.")
+        if entry["size"] == "custom":
+            entry["width_pct"] = st.slider("Width (% of the space between the margins)", 10, 100, key=key("width"), step=5)
+            entry["max_height_pct"] = st.slider("Largest height (% of the page)", 10, 100, key=key("maxh"), step=5,
+                                                help="Only ever makes the whole picture smaller. It is never stretched or cropped.")
+        entry["align"] = st.radio("Alignment", list(image_tools.ALIGNMENTS), format_func=str.capitalize, key=key("align"),
+                                  horizontal=True)
+        margin_column, white_column = st.columns(2)
+        entry["side_margin_pt"] = margin_column.slider("Side margin (points)", 0, config.IMAGE_MAX_SIDE_MARGIN_PT,
+                                                      key=key("margin"), step=2)
+        entry["white_background"] = white_column.checkbox("White background behind it", key=key("white"),
+                                                          help="Transparent pictures show the paper through them unless you turn this on.")
+        above_column, below_column = st.columns(2)
+        entry["space_above"] = above_column.slider("Blank lines above", 0, config.IMAGE_MAX_SPACE_LINES, key=key("above"))
+        entry["space_below"] = below_column.slider("Blank lines below", 0, config.IMAGE_MAX_SPACE_LINES, key=key("below"))
+        info = core.image_report(entry)
+        st.caption(f"About **{info['width_in']:.1f} x {info['height_in']:.1f} inches** ({info['width_mm']:.0f} x "
+                   f"{info['height_mm']:.0f} mm) on the page, using about **{info['lines']}** ruled line"
+                   f"{'s' if info['lines'] != 1 else ''}. Picture: {info['pixels'][0]} x {info['pixels'][1]} pixels "
+                   f"({info['format']}), about {info['dpi']:.0f} dpi at this size.")
+        if info["limited"]:
+            st.caption(f"It was made smaller to fit {info['limited']}.")
+        for message in info["warnings"]:
+            st.warning(message)
+        replace = st.file_uploader("Replace with a different picture", type=list(config.APP_ALLOWED_IMAGE_TYPES),
+                                   key=key(f"replace{entry.get('replaced', 0)}"), max_upload_size=config.IMAGE_MAX_BYTES // (1024 * 1024))
+        if replace is not None:
+            try:
+                core.check_image_budget(st.session_state["images"], len(replace.getvalue()), replacing=entry)
+                new_entry = core.replace_image_data(entry, replace.name, replace.getvalue())
+            except core.AppError as error:
+                show_error(error, "That picture could not be used")
+            else:
+                new_entry["replaced"] = entry.get("replaced", 0) + 1
+                st.session_state["images"] = [new_entry if e["id"] == eid else e for e in st.session_state["images"]]
+                st.rerun()
+        st.button("Remove this image", key=key("remove"), on_click=remove_image, args=(eid,))
+
+
+def image_panel(text):
+    """The 'Add images' section: upload, preview, choose the spot, size and alignment, remove or replace."""
+    state = st.session_state
+    st.subheader("Add images (optional)")
+    st.caption("Put a graph, diagram or picture between your handwritten lines. Choose where it goes, how big it is, "
+               "and where it sits. Pictures are never stretched or cropped.")
+    choices = core.anchor_choices(text)
+    if core.clamp_anchors(state["images"], text):
+        st.info("You shortened the text, so some images moved to the end. Check where each one goes below.")
+    for number, entry in enumerate(list(state["images"]), start=1):
+        image_card(entry, number, choices)
+
+    if len(state["images"]) >= config.APP_MAX_IMAGES:
+        st.info(f"This document has the most pictures it can hold ({config.APP_MAX_IMAGES}).")
+        return
+    upload = st.file_uploader("Add a picture (PNG, JPG or WEBP)", type=list(config.APP_ALLOWED_IMAGE_TYPES),
+                              key=f"image_upload_{state['image_uploader_n']}",
+                              max_upload_size=config.IMAGE_MAX_BYTES // (1024 * 1024))
+    if "image_error" in state:
+        show_error(state["image_error"], "That picture could not be used")
+    if upload is None:
+        return
+    data = upload.getvalue()
+    try:
+        loaded = core.check_image_upload(upload.name, data)
+    except core.AppError as error:
+        show_error(error, "That picture could not be used")
+        return
+    st.image(image_tools.preview_png(loaded), width="stretch", caption=f"{upload.name} ({loaded['size'][0]} x {loaded['size'][1]} pixels)",
+             alt=f"Preview of the picture {upload.name}")
+    for note in loaded["notes"]:
+        st.info(note)
+    where = position_widget("new_image_after", choices, choices[-1][0])
+    st.button("Insert image", type="primary", on_click=add_image, args=(upload.name, data, where))
+
+
 def notes_body():
     """Draws the notes screen. Returns (step, label) for the progress line."""
     profile = choose_profile()
@@ -394,12 +554,13 @@ def notes_body():
     editor, output = st.columns(2, gap="large")        # side by side on wide screens, stacked on narrow ones
     with editor:
         text, verdict = review_text(extraction, profile)
+        image_panel(text)
     with output:
         generate(extraction, profile, text, verdict)
         preview_and_download(extraction, profile, text)
     result = st.session_state["result"]
     if result and (result["profile"], result["seed"], result["text_hash"]) == (
-            profile, st.session_state.get("seed"), core.text_fingerprint(text)):
+            profile, st.session_state.get("seed"), core.document_fingerprint(text, st.session_state["images"])):
         return 4, "Download your notes"
     return 3, "Check the text and make the PDF"
 

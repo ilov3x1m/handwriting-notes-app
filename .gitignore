@@ -13,6 +13,7 @@
 !/config.py
 !/contact_sheet.py
 !/extract.py
+!/images.py
 !/preview.py
 !/render.py
 !/slides.py

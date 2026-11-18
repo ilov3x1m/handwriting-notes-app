@@ -13,7 +13,8 @@ It started as an accessibility project: a tool for students who cannot easily wr
 - **Spacing measurement.** Measures letter and word spacing from the handwritten sample sentence.
 - **Slide text extraction.** Reads `.pptx` files directly. Reads text-based PDFs by inferring titles, bullets and indentation from the layout.
 - **Handwritten rendering.** Writes text onto ruled pages with random glyph choice, small size and angle variation, baseline correction, handwritten punctuation, bullets and indentation. A fixed seed gives the same pages every time.
-- **Streamlit app.** Upload slides, check and edit the extracted text, generate the PDF, preview it and download it. A second screen creates new handwriting profiles from a completed template.
+- **Images, graphs and diagrams.** Put PNG, JPG or WEBP pictures between your handwritten lines, for example a lab graph with its axes and labels. They keep their shape, are never cropped, stay sharp (stored in the PDF as separate lossless images, not merged into the handwriting), and text can never overlap them. See *Add images* below.
+- **Streamlit app.** Upload slides, check and edit the extracted text, add images, generate the PDF, preview it and download it. A second screen creates new handwriting profiles from a completed template.
 - **Tolerant of reMarkable exports.** If the tablet grows a page's bounds because of a stray mark outside the page, the page is trimmed back to the template area in memory, but only when the printed boxes provably line up there. Otherwise the app explains how to export again. Your uploaded file is never modified.
 - **Safe by design.** The app runs only on `localhost`, limits uploads to 50 MB, works in temporary folders, never overwrites an existing profile, and keeps your edits when you switch screens.
 
@@ -28,7 +29,8 @@ extract.py       completed PDF -> glyphs/<name>/*.png + glyph_metadata.json
 spacing.py       sample sentence -> glyphs/<name>/style.json
       |
 slides.py        .pptx / .pdf -> notes text (bullets as "* ...", indentation by spaces)
-render.py        notes text + a profile -> handwritten multi-page PDF
+images.py        picture files -> checked, sized images for the pages
+render.py        notes text (+ images) + a profile -> handwritten multi-page PDF
       |
 app.py           Streamlit screens;  app_core.py holds the app logic
 ```
@@ -77,13 +79,34 @@ python render.py --input output/deck_notes.txt --user yourname --seed 1 --previe
 python render.py --text "Hello, world!" --user yourname
 ```
 
+## Add images
+
+Open **Add images (optional)** under the text editor (after you have loaded a document):
+
+1. Choose a PNG, JPG or WEBP picture. A preview appears before anything is added.
+2. Pick **where it goes** from the list ("After line 4: Figure 1 shows the velocity-time graph.") and press **Insert image**.
+3. In the picture's card choose a **size** (Small, Medium, Large, Fit to page width, or Custom width and largest height), **alignment** (left, centre, right), a **side margin**, blank lines above and below, and an optional white background. The card says how big the picture will be on paper (inches and millimetres), how many ruled lines it uses and how sharp it will be.
+4. Press **Generate handwritten PDF** and check the preview. **Remove** or **replace** a picture from its card at any time; add as many as you need.
+
+The handwriting carries on below each picture. A picture takes whole ruled lines, so text never overlaps it; if it does not fit under the text above, it starts the next page (the app says so). A picture that is too big for a page is scaled down, never cropped or stretched.
+
+From the command line, put a line like this in the notes file (paths are relative to the file):
+
+```
+[image: graph.png | size=large | align=center | below=1]
+```
+
+Options: `size` (small, medium, large, fit, custom), `width` and `height` (percent, imply custom), `align`, `margin` (points), `above` and `below` (blank lines), `background` (white or paper).
+
+Quality: pixels are stored losslessly, so graph labels stay as sharp as the original file. A picture much sharper than 300 dots per inch at its printed size is reduced with a high-quality filter to keep the PDF a sensible size; one below 150 dots per inch triggers a warning. Transparent PNGs keep their transparency.
+
 ## Run the tests
 
 ```bash
 python -m unittest discover -s tests
 ```
 
-The suite has 376 tests. On the author's machine, with private handwriting data and a real slide deck available, all 376 run and pass. On a fresh clone of this repository, 357 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a completed reMarkable PDF and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for the expanded-page export fix.
+The suite has 470 tests. On the author's machine, with private handwriting data and a real slide deck available, all 470 run and pass. On a fresh clone of this repository, 451 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a completed reMarkable PDF and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for the expanded-page export fix.
 
 ## Project layout
 
@@ -94,7 +117,8 @@ The suite has 376 tests. On the author's machine, with private handwriting data 
 | `extract.py`, `contact_sheet.py` | Glyph extraction and review sheets |
 | `spacing.py`, `spacing_preview.py` | Spacing measurement and its diagnostic image |
 | `slides.py`, `slides_pdf.py` | Slide and PDF text extraction |
-| `render.py` | Handwritten page rendering |
+| `render.py` | Handwritten page rendering (text and images) |
+| `images.py` | Loading, checking and sizing pictures for the pages |
 | `app.py`, `app_core.py` | Streamlit interface and its logic |
 | `templates/` | Blank V1 and V2 templates and layouts |
 | `tests/` | Unit and interface tests with synthetic fixtures |
@@ -106,6 +130,7 @@ The blank template page for punctuation looks like this:
 ## Current limitations
 
 - Letters are written one by one, not connected.
+- Images are placed between lines of text and take whole ruled lines; text does not wrap around the side of a picture. Pictures in the original PowerPoint or PDF are not imported automatically (add them yourself). Only PNG, JPG and WEBP are accepted (a GIF or SVG must be saved as PNG first), and animated files use their first frame.
 - Letter spacing and baseline variation are approximate measurements from one sample sentence.
 - PowerPoint structure is read directly, but PDF structure (titles, bullets, indentation) is guessed. Only a few PDF exports have been tried.
 - Text inside pictures, charts and SmartArt is not extracted. There is no OCR, so scanned PDFs cannot be read.

@@ -27,6 +27,10 @@ ASCII symbols and punctuation are drawn with a fallback font (see config).
 Typographic quotes and dashes become ASCII; any other character becomes "?"
 with a warning. Each newline in the input starts a new line; blank lines leave
 a blank ruled line; runs of spaces count as one word gap.
+
+Images (graphs, diagrams, photos): a line like  [image: graph.png | size=large | align=center]  in the input
+puts that picture at that spot. Pictures take whole ruled lines, keep their shape, are never cropped, and are
+embedded in the PDF as separate, losslessly stored images (see images.py), not merged into the handwriting layer.
 """
 
 import argparse
@@ -44,6 +48,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
 import config
+import images as pictures          # (a parameter below is called `images`, so the module gets another name here)
 from extract import ExtractError
 
 
@@ -354,6 +359,10 @@ def build_context(library, style, seed=None):
         "letter_gap": style["letter_gap_pt"] * px, "word_gap": style["word_gap_pt"] * px,
         "indent_px": config.RENDER_INDENT_PT_PER_SPACE * px, "bullet_gap": config.RENDER_BULLET_GAP_PT * px,
         "last_sample": {}, "warnings": warnings,
+        # What image placement needs: line pitch, the top of the writing area, how far handwriting reaches
+        # below / above its line (images keep clear of both), and how many images were placed.
+        "pitch": pitch, "content_top": config.MARGIN_TOP * px, "reach_above": above, "reach_below": below,
+        "images_placed": 0,
     }
 
 
@@ -382,8 +391,29 @@ def word_width(items, letter_gap):
     return sum(i["image"].width for i in items) + letter_gap * (len(items) - 1)
 
 
+def image_band(ctx, first_row, last_row):
+    """(top, bottom) pixel rows of the free space between ruled lines first_row..last_row (inclusive).
+
+    The bottom is the last ruled line itself. The top keeps clear of the descenders of the line above
+    (handwriting reaches ctx["reach_below"] below its line); on a page's first row it is the top margin.
+    """
+    top = max(ctx["baselines"][first_row] - ctx["pitch"] + ctx["reach_below"], ctx["content_top"])
+    return top, ctx["baselines"][last_row]
+
+
+def rows_needed(ctx, first_row, needed_px):
+    """Fewest whole ruled lines, starting at first_row, whose free space is at least needed_px; None if the
+    page does not have that many lines left."""
+    for last_row in range(first_row, len(ctx["baselines"])):
+        top, bottom = image_band(ctx, first_row, last_row)
+        if bottom - top >= needed_px - 1e-6:
+            return last_row - first_row + 1
+    return None
+
+
 def layout_text(paragraphs, ctx, indents=None):
-    """Place every word. Returns a list of pages: {"lines": [{"baseline", "items": [(x_left, item)]}]}.
+    """Place every word. Returns a list of pages:
+    {"lines": [{"baseline", "items": [(x_left, item)]}], "images": [{"x", "y", "w", "h", "block"}]}.
 
     Nothing is dropped: a full line wraps, a full page starts a new page, and a word wider
     than a line is broken between characters.
@@ -391,6 +421,10 @@ def layout_text(paragraphs, ctx, indents=None):
     `indents` (optional, one number of leading spaces per paragraph) indents a line. A line
     that starts with a list marker ("*", "-", "1.") gets a small fixed gap after the marker, and
     its wrapped lines hang under the text instead of under the marker.
+
+    An entry of `paragraphs` may also be an image block (see make_image_block). It is placed where it
+    falls in the text, takes whole ruled lines so handwriting can never overlap it, keeps its shape, and
+    moves to the next page if it does not fit in what is left of this one.
     """
     pages = []
     state = {"page": None, "line_index": -1, "line": None}
@@ -398,9 +432,43 @@ def layout_text(paragraphs, ctx, indents=None):
     max_indent = config.RENDER_MAX_INDENT_FRACTION * (ctx["right"] - ctx["left"])
 
     def new_page():
-        state["page"] = {"lines": [], "baselines": ctx["baselines"]}
+        state["page"] = {"lines": [], "images": [], "baselines": ctx["baselines"]}
         pages.append(state["page"])
         state["line_index"] = -1
+
+    def place_image(block):
+        placement, rows_total = block["placement"], len(ctx["baselines"])
+        px, pad = ctx["px"], config.IMAGE_PAD_PT * ctx["px"]
+        if state["page"] is None:
+            new_page()
+        full_top, full_bottom = image_band(ctx, 0, rows_total - 1)
+        size = pictures.resolve_size(block["loaded"]["size"], placement, (ctx["right"] - ctx["left"]) / px,
+                                     (full_bottom - full_top - 2 * pad) / px)
+        width, height = size["width_pt"] * px, size["height_pt"] * px
+        start = state["line_index"] + 1 + placement["space_above"]
+        rows = rows_needed(ctx, start, height + 2 * pad) if start < rows_total else None
+        if rows is None:
+            if state["line_index"] >= 0:                 # not enough room under the text: next page
+                new_page()
+                ctx["warnings"].append(f"'{placement['name']}' did not fit under the text above it, so it starts on a new page.")
+            start = 0
+            rows = rows_needed(ctx, 0, height + 2 * pad)  # an empty page always has room: the size was limited to it
+        top, bottom = image_band(ctx, start, start + rows - 1)
+        y = top + (bottom - top - height) / 2
+        margin = placement["side_margin_pt"] * px
+        if placement["align"] == "left":
+            x = ctx["left"] + margin
+        elif placement["align"] == "right":
+            x = ctx["right"] - margin - width
+        else:
+            x = (ctx["left"] + ctx["right"]) / 2 - width / 2
+        state["page"]["images"].append({"x": x, "y": y, "w": width, "h": height, "block": block})
+        ctx["images_placed"] += 1
+        ctx["warnings"].extend(size["warnings"])
+        if size["limited"]:
+            ctx["warnings"].append(f"'{placement['name']}' was scaled down to fit {size['limited']}.")
+        state["line_index"] = min(start + rows - 1 + placement["space_below"], rows_total)
+        state["line"] = None
 
     def advance_line(blank=False):
         """Move to the next ruled line; returns False if a blank line was swallowed at a page bottom."""
@@ -419,6 +487,9 @@ def layout_text(paragraphs, ctx, indents=None):
         return True
 
     for words, indent in zip(paragraphs, indents):
+        if isinstance(words, dict):                  # an image block, not a line of words
+            place_image(words)
+            continue
         if not words:
             advance_line(blank=True)
             continue
@@ -480,8 +551,25 @@ def px_to_pdf_y(row_px, ctx):
     return config.PAGE_HEIGHT - row_px / ctx["px"]
 
 
+def draw_images(pdf, page, ctx):
+    """Put the page's pictures on the PDF as their own image objects, at their own resolution.
+
+    Nothing is merged into the handwriting layer, so a graph's thin lines and small labels are never
+    resampled together with the page. Transparency is kept (alpha becomes a PDF soft mask).
+    """
+    for placed in page.get("images", []):
+        block, px = placed["block"], ctx["px"]
+        x, width, height = placed["x"] / px, placed["w"] / px, placed["h"] / px
+        y = px_to_pdf_y(placed["y"] + placed["h"], ctx)          # PDF y of the picture's bottom edge
+        if block["placement"]["white_background"]:
+            pdf.setFillGray(1)
+            pdf.rect(x, y, width, height, stroke=0, fill=1)
+        picture = pictures.pdf_image(block["loaded"], width)
+        pdf.drawImage(ImageReader(picture), x, y, width, height, mask="auto" if picture.mode == "RGBA" else None)
+
+
 def write_pdf(pages, ctx, path):
-    """Write the multipage PDF: paper and ruled lines as vector graphics, handwriting on top."""
+    """Write the multipage PDF: paper and ruled lines as vector graphics, images, then handwriting on top."""
     # invariant=1 removes timestamps, so the same seed gives byte-identical files.
     pdf = canvas.Canvas(str(path), pagesize=(config.PAGE_WIDTH, config.PAGE_HEIGHT), invariant=1)
     pdf.setTitle("Handwritten notes")
@@ -493,6 +581,7 @@ def write_pdf(pages, ctx, path):
         for baseline in page["baselines"]:
             y = px_to_pdf_y(baseline, ctx)
             pdf.line(0, y, config.PAGE_WIDTH, y)
+        draw_images(pdf, page, ctx)
         pdf.drawImage(ImageReader(compose_page(page, ctx)), 0, 0, config.PAGE_WIDTH, config.PAGE_HEIGHT, mask="auto")
         pdf.showPage()
     pdf.save()
@@ -515,8 +604,38 @@ def write_previews(pdf_path, stem):
 # Command line
 # ---------------------------------------------------------------------------
 
-def render_text(text, glyph_dir, seed=None):
-    """Whole pipeline up to (not including) the PDF. Returns (pages, ctx, warnings, normalized text)."""
+def make_image_block(placement):
+    """An image block for layout_text from a placement dict that also carries the file bytes in "data"."""
+    placement = pictures.clean_placement(placement)
+    return {"kind": "image", "placement": placement, "loaded": pictures.load_image(placement.get("data"))}
+
+
+def merge_images(paragraphs, indents, blocks):
+    """Put image blocks between the lines of text they follow.
+
+    `blocks` carry placement["after_line"] = how many text lines come before the image (0 = very top,
+    more than the number of lines = the very end). Images with the same spot keep their given order.
+    Returns the new (paragraphs, indents); the inputs are not changed.
+    """
+    merged, merged_indents = [], []
+    waiting = sorted(enumerate(blocks), key=lambda pair: (pair[1]["placement"]["after_line"], pair[0]))
+    index = 0
+    for line_number in range(len(paragraphs) + 1):
+        while index < len(waiting) and min(waiting[index][1]["placement"]["after_line"], len(paragraphs)) <= line_number:
+            merged.append(waiting[index][1])
+            merged_indents.append(0)
+            index += 1
+        if line_number < len(paragraphs):
+            merged.append(paragraphs[line_number])
+            merged_indents.append(indents[line_number])
+    return merged, merged_indents
+
+
+def render_text(text, glyph_dir, seed=None, images=None):
+    """Whole pipeline up to (not including) the PDF. Returns (pages, ctx, warnings, normalized text).
+
+    `images` (optional) is a list of placement dicts, each with its file bytes in "data" (see images.py).
+    """
     if not text.strip():
         raise ExtractError("The text to render is empty.")
     library = load_glyph_library(glyph_dir)
@@ -525,7 +644,10 @@ def render_text(text, glyph_dir, seed=None):
     text, warnings = normalize_text(text, keep=BULLET if BULLET in library["samples"] else "")
     check_letters_available(text, library)
     ctx = build_context(library, style, seed)
-    pages = layout_text(split_paragraphs(text), ctx, split_indents(text))
+    paragraphs, indents = split_paragraphs(text), split_indents(text)
+    if images:
+        paragraphs, indents = merge_images(paragraphs, indents, [make_image_block(p) for p in images])
+    pages = layout_text(paragraphs, ctx, indents)
     return pages, ctx, ctx["warnings"] + baseline_warnings + warnings, text
 
 
@@ -557,7 +679,9 @@ def run(args):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", args.user):
         raise ExtractError("--user may only contain letters, digits, '_' and '-'")
     text, name = read_input(args)
-    pages, ctx, warnings, _ = render_text(text, config.GLYPHS_DIR / args.user, args.seed)
+    # "[image: graph.png | size=large]" lines put a picture there; paths are relative to the notes file.
+    text, placements = pictures.extract_markers(text, os.path.dirname(os.path.abspath(args.input)) if args.input else ".")
+    pages, ctx, warnings, _ = render_text(text, config.GLYPHS_DIR / args.user, args.seed, placements)
 
     output = args.output and os.path.abspath(args.output) or str(config.OUTPUT_DIR / f"{name}_{args.user}.pdf")
     os.makedirs(os.path.dirname(output), exist_ok=True)
@@ -565,7 +689,8 @@ def run(args):
 
     for warning in warnings:
         print(f"WARNING: {warning}")
-    print(f"Rendered {sum(len(l['items']) for p in pages for l in p['lines'])} characters "
+    extra = f" and {ctx['images_placed']} image(s)" if ctx["images_placed"] else ""
+    print(f"Rendered {sum(len(l['items']) for p in pages for l in p['lines'])} characters{extra} "
           f"on {len(pages)} page(s), {config.PAGE_WIDTH:g} x {config.PAGE_HEIGHT:g} pt")
     print(f"PDF: {output}")
     if args.preview:

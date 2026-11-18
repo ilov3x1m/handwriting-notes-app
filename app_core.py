@@ -17,6 +17,7 @@ Safety rules followed here
 import collections
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -31,6 +32,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 import config
 import extract
+import images as image_tools
 import render
 import slides
 import spacing
@@ -388,8 +390,21 @@ def text_fingerprint(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def generate_pdf(workspace, profile_name, text, seed):
-    """Render the REVIEWED text with render.py. Returns the PDF bytes and facts about it."""
+def document_fingerprint(text, images=None):
+    """Identifies the text AND its pictures with their settings. Equal to text_fingerprint(text) when
+    there are no pictures, so a PDF made from text alone is recognised exactly as before."""
+    if not images:
+        return text_fingerprint(text)
+    parts = [{"sha": image["sha256"], **{k: v for k, v in sorted(image.items())
+                                          if k not in ("data", "sha256", "id", "name")}} for image in images]
+    return text_fingerprint(text + "\n\0images\0\n" + json.dumps(parts, sort_keys=True))
+
+
+def generate_pdf(workspace, profile_name, text, seed, images=None):
+    """Render the REVIEWED text (and its pictures, if any) with render.py. Returns the PDF bytes and facts about it.
+
+    `images` is the list of image entries from this module's image functions (settings plus the file bytes).
+    """
     directory = profile_directory(profile_name)
     problems = check_profile(directory)
     if problems:
@@ -397,9 +412,13 @@ def generate_pdf(workspace, profile_name, text, seed):
     verdict = check_text(text, profile_name)
     if not verdict["ok"]:
         raise AppError(verdict["errors"][0], step="Checking the text")
+    fingerprint = document_fingerprint(text, images)
     try:
-        pages, ctx, warnings, normalized = render.render_text(text, directory, seed)
-        path = Path(workspace) / f"notes_{text_fingerprint(text)[:12]}_{seed}.pdf"
+        if images:
+            pages, ctx, warnings, normalized = render.render_text(text, directory, seed, images)
+        else:
+            pages, ctx, warnings, normalized = render.render_text(text, directory, seed)
+        path = Path(workspace) / f"notes_{fingerprint[:12]}_{seed}.pdf"
         render.write_pdf(pages, ctx, path)
     except ExtractError as error:
         raise AppError(scrub_paths(error), step="Rendering handwritten pages")
@@ -411,8 +430,101 @@ def generate_pdf(workspace, profile_name, text, seed):
         raise AppError("The generated PDF has the wrong page size, so it was not offered for download.",
                        step="Preparing the preview", details=str(sizes))
     return {"pdf": data, "page_count": count, "seed": seed, "profile": profile_name,
-            "text_hash": text_fingerprint(text), "warnings": verdict["warnings"] + warnings,
-            "characters": sum(len(line["items"]) for page in pages for line in page["lines"])}
+            "text_hash": fingerprint, "warnings": verdict["warnings"] + warnings,
+            "characters": sum(len(line["items"]) for page in pages for line in page["lines"]),
+            "images": ctx["images_placed"]}
+
+
+# ---------------------------------------------------------------------------
+# Images in the document
+# ---------------------------------------------------------------------------
+
+_decoded = collections.OrderedDict()           # sha256 -> decoded image, so a screen redraw does not decode again
+
+
+def decode_image(entry):
+    """The decoded picture for an image entry (cached; at most 8 are kept)."""
+    key = entry["sha256"]
+    if key in _decoded:
+        _decoded.move_to_end(key)
+        return _decoded[key]
+    loaded = image_tools.load_image(entry["data"])
+    _decoded[key] = loaded
+    while len(_decoded) > 8:
+        _decoded.popitem(last=False)
+    return loaded
+
+
+def check_image_upload(filename, data):
+    """Decode an uploaded picture. Returns the decoded image dict (images.load_image) or raises AppError."""
+    suffix = os.path.splitext(safe_display_name(filename))[1].lower().lstrip(".")
+    if not filename:
+        raise UploadError("Choose a picture (PNG, JPG or WEBP) first.")
+    if suffix and suffix not in config.APP_ALLOWED_IMAGE_TYPES:
+        raise UploadError(f"'.{suffix}' pictures are not supported. Use PNG, JPG or WEBP.")
+    try:
+        return image_tools.load_image(data)
+    except image_tools.ImageError as error:
+        raise UploadError(str(error), step="Reading the image")
+    except Exception as error:
+        raise UploadError("This image could not be read.", step="Reading the image", details=technical_details(error))
+
+
+def check_image_budget(entries, new_bytes, replacing=None):
+    """Refuse a picture that would take the document past the total size limit (the pictures live in memory).
+
+    `replacing` is the entry whose bytes the new picture would take the place of."""
+    used = sum(len(e["data"]) for e in entries if e is not replacing and e.get("id") != (replacing or {}).get("id"))
+    if used + new_bytes > config.APP_MAX_IMAGES_TOTAL_MB * 1024 * 1024:
+        raise UploadError(f"The pictures in this document would be larger than {config.APP_MAX_IMAGES_TOTAL_MB} MB "
+                          "together. Remove a picture or use smaller files.", step="Adding the image")
+
+
+def make_image_entry(entry_id, filename, data, after_line, **settings):
+    """One picture in the document: its settings, its place in the text, and its file bytes.
+
+    Raises UploadError if the picture cannot be used.
+    """
+    loaded = check_image_upload(filename, data)
+    entry = image_tools.new_placement(name=safe_display_name(filename), after_line=after_line, **settings)
+    entry.update(id=entry_id, data=data, sha256=loaded["sha256"])
+    _decoded[loaded["sha256"]] = loaded
+    return entry
+
+
+def replace_image_data(entry, filename, data):
+    """The same placement with a different picture (new bytes, new name); the settings are kept."""
+    loaded = check_image_upload(filename, data)
+    replaced = dict(entry, data=data, sha256=loaded["sha256"], name=safe_display_name(filename))
+    _decoded[loaded["sha256"]] = loaded
+    return replaced
+
+
+def image_report(entry):
+    """Size, lines used and warnings for one picture, from images.describe(). Never raises for a valid entry."""
+    return image_tools.describe(decode_image(entry), entry)
+
+
+def anchor_choices(text):
+    """[(after_line, label)] for every spot an image can go: the very top, and after each line of the text."""
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    choices = [(0, "At the very top")]
+    for number, line in enumerate(lines, start=1):
+        snippet = " ".join(line.split())
+        snippet = (snippet[:46] + "…") if len(snippet) > 47 else snippet
+        choices.append((number, f"After line {number}: {snippet}" if snippet else f"After line {number} (blank)"))
+    return choices
+
+
+def clamp_anchors(images, text):
+    """Images whose spot is beyond the end of the (edited) text are moved to the end. Returns the number moved."""
+    last = len((text or "").replace("\r\n", "\n").split("\n"))
+    moved = 0
+    for image in images:
+        if image["after_line"] > last:
+            image["after_line"] = last
+            moved += 1
+    return moved
 
 
 def render_preview(pdf_bytes, page_index, dpi=None):
