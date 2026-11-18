@@ -88,7 +88,7 @@ Open **Add images (optional)** under the text editor (after you have loaded a do
 3. In the picture's card choose a **size** (Small, Medium, Large, Fit to page width, or Custom width and largest height), **alignment** (left, centre, right), a **side margin**, blank lines above and below, and an optional white background. The card says how big the picture will be on paper (inches and millimetres), how many ruled lines it uses and how sharp it will be.
 4. Press **Generate handwritten PDF** and check the preview. **Remove** or **replace** a picture from its card at any time; add as many as you need.
 
-The handwriting carries on below each picture. A picture takes whole ruled lines, so text never overlaps it; if it does not fit under the text above, it starts the next page (the app says so). A picture that is too big for a page is scaled down, never cropped or stretched.
+The handwriting carries on below each picture. A picture takes whole ruled lines, so text never overlaps it; if it does not fit under the text above, it starts the next page (the app says so), and a short line that introduces it (up to three lines, directly above it) moves along so the two stay together. A picture that is too big for a page is scaled down, never cropped or stretched.
 
 From the command line, put a line like this in the notes file (paths are relative to the file):
 
@@ -106,7 +106,7 @@ Quality: pixels are stored losslessly, so graph labels stay as sharp as the orig
 python -m unittest discover -s tests
 ```
 
-The suite has 470 tests. On the author's machine, with private handwriting data and a real slide deck available, all 470 run and pass. On a fresh clone of this repository, 451 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a completed reMarkable PDF and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for the expanded-page export fix.
+The suite has 478 tests. On the author's machine, with private handwriting data and a real slide deck available, all 478 run and pass. On a fresh clone of this repository, 459 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a completed reMarkable PDF and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for the expanded-page export fix.
 
 ## Project layout
 

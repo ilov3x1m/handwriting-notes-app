@@ -440,6 +440,77 @@ class TestLayoutWithImages(unittest.TestCase):
                 self.assertLessEqual(text_box[3], box[1] + 1e-6)
 
 
+    # --- the line that introduces a picture stays with it ---------------------------------------------------------
+
+    FILLER = "\n".join(["A line."] * 11)             # fills 11 of the 14 ruled lines on a page
+
+    def chars(self, pages):
+        return "".join(item["char"] for page in pages for line in page["lines"] for _, item in line["items"])
+
+    def test_the_short_line_above_a_picture_moves_to_the_next_page_with_it(self):
+        text = self.FILLER + "\nFigure 1 shows the graph:"
+        pages, ctx, warnings = lay_out(text, [placement(SHARP, after_line=12, size="fit")])
+        (page_no, box, _), = picture_boxes(pages)
+        self.assertEqual(page_no, 1)
+        first_line = pages[1]["lines"][0]
+        self.assertEqual("".join(i["char"] for _, i in first_line["items"]), "Figure1showsthegraph:")
+        self.assertEqual(first_line["baseline"], ctx["baselines"][0])               # the caption heads the new page
+        self.assertLess(first_line["baseline"], box[1])                              # and the picture sits under it
+        self.assertNotIn("Figure", "".join(i["char"] for l in pages[0]["lines"] for _, i in l["items"]))
+        self.assertTrue(any("together with the line that introduces it" in w for w in warnings), warnings)
+        self.assertEqual(self.chars(pages), "".join(self.chars(lay_out(text)[0])))   # nothing lost, nothing reordered
+
+    def test_the_moved_line_keeps_its_own_handwriting(self):
+        text = self.FILLER + "\nFigure 1 shows the graph:"
+        before, _, _ = lay_out(text)
+        after, _, _ = lay_out(text, [placement(SHARP, after_line=12, size="fit")])
+        moved = after[1]["lines"][0]
+        original = before[1]["lines"][0] if len(before) > 1 else before[0]["lines"][11]
+        self.assertEqual([(x, id(i["image"].tobytes()) and i["image"].tobytes()) for x, i in moved["items"]],
+                         [(x, i["image"].tobytes()) for x, i in original["items"]])
+
+    def test_a_long_paragraph_above_the_picture_is_not_dragged_along(self):
+        long_lead = " ".join(["words"] * 40)                                   # wraps onto many lines
+        text = "A line.\n" * 3 + long_lead
+        pages, _, warnings = lay_out(text, [placement(SHARP, after_line=4, size="fit")])
+        (page_no, _, _), = picture_boxes(pages)
+        self.assertEqual(page_no, 1)
+        self.assertTrue(any("words" in "".join(i["char"] for _, i in l["items"]) for l in pages[0]["lines"]))
+        self.assertFalse(any("together with" in w for w in warnings), warnings)
+
+    def test_a_blank_line_between_the_text_and_the_picture_keeps_them_apart(self):
+        text = self.FILLER + "\nFigure 1 shows the graph:\n"
+        pages, _, warnings = lay_out(text, [placement(SHARP, after_line=13, size="fit")])
+        self.assertTrue(any("Figure" in "".join(i["char"] for _, i in l["items"]) for l in pages[0]["lines"]))
+        self.assertFalse(any("together with" in w for w in warnings), warnings)
+
+    def test_the_line_is_left_where_it_is_when_it_and_the_picture_cannot_share_a_page(self):
+        text = self.FILLER + "\nFigure 1 shows the graph:"
+        tall = placement(flat((300, 4000)), after_line=12, size="fit")           # fills a whole page by itself
+        pages, _, warnings = lay_out(text, [tall])
+        self.assertTrue(any("Figure" in "".join(i["char"] for _, i in l["items"]) for l in pages[0]["lines"]))
+        self.assertEqual(picture_boxes(pages)[0][0], 1)
+        self.assertFalse(any("together with" in w for w in warnings), warnings)
+
+    def test_a_page_is_never_emptied_by_taking_its_only_line(self):
+        pages, _, _ = lay_out("Figure 1:", [placement(flat((300, 4000)), after_line=1, size="fit")])
+        self.assertEqual(len(pages[0]["lines"]), 1)                              # still where it was written
+
+    def test_a_picture_that_fits_leaves_the_line_above_it_alone(self):
+        pages, _, warnings = lay_out("Figure 1 shows the graph:", [placement(SHARP, after_line=1, size="medium")])
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(warnings, [])
+
+    def test_moving_the_line_never_creates_an_overlap_and_the_pdf_still_renders(self):
+        text = self.FILLER + "\nFigure 1 shows the graph:\nThe line rises, then falls."
+        path, pages, ctx, _ = make_pdf(text, [placement(SHARP, after_line=12, size="large")])
+        for n, text_box in text_boxes(pages):
+            for m, box, _ in picture_boxes(pages):
+                if n == m:
+                    self.assertFalse(overlaps(text_box, box))
+        with pymupdf.open(path) as document:
+            self.assertEqual(document.page_count, len(pages))
+
 # ---------------------------------------------------------------------------
 # The PDF
 # ---------------------------------------------------------------------------

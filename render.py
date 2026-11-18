@@ -427,7 +427,9 @@ def layout_text(paragraphs, ctx, indents=None):
     moves to the next page if it does not fit in what is left of this one.
     """
     pages = []
-    state = {"page": None, "line_index": -1, "line": None}
+    # "recent" collects the lines of the text paragraph just laid out, so a picture that has to move to a new
+    # page can take the short line that introduces it ("Figure 1 shows ...") along instead of stranding it.
+    state = {"page": None, "line_index": -1, "line": None, "recent": None}
     indents = indents or [0] * len(paragraphs)
     max_indent = config.RENDER_MAX_INDENT_FRACTION * (ctx["right"] - ctx["left"])
 
@@ -435,6 +437,23 @@ def layout_text(paragraphs, ctx, indents=None):
         state["page"] = {"lines": [], "images": [], "baselines": ctx["baselines"]}
         pages.append(state["page"])
         state["line_index"] = -1
+
+    def lines_to_keep_with(needed_px, placement):
+        """The short text paragraph directly above the picture, if it should travel with it to the next page.
+
+        Only a paragraph of at most config.IMAGE_KEEP_WITH_LINES lines that sits directly above the picture (no
+        blank line between), is wholly on this page, is not everything on the page, and leaves room for the picture
+        under it on a fresh page.
+        """
+        recent, here = state["recent"], state["page"]["lines"]
+        if not recent or len(recent) > config.IMAGE_KEEP_WITH_LINES or len(recent) >= len(here):
+            return []
+        if not all(a is b for a, b in zip(here[-len(recent):], recent)):
+            return []
+        first_row = len(recent) + placement["space_above"]
+        if first_row >= len(ctx["baselines"]) or rows_needed(ctx, first_row, needed_px) is None:
+            return []
+        return list(recent)
 
     def place_image(block):
         placement, rows_total = block["placement"], len(ctx["baselines"])
@@ -448,11 +467,20 @@ def layout_text(paragraphs, ctx, indents=None):
         start = state["line_index"] + 1 + placement["space_above"]
         rows = rows_needed(ctx, start, height + 2 * pad) if start < rows_total else None
         if rows is None:
+            carried = []
             if state["line_index"] >= 0:                 # not enough room under the text: next page
+                carried = lines_to_keep_with(height + 2 * pad, placement)
+                if carried:                              # the introducing line moves too, keeping its own look
+                    del state["page"]["lines"][-len(carried):]
                 new_page()
-                ctx["warnings"].append(f"'{placement['name']}' did not fit under the text above it, so it starts on a new page.")
-            start = 0
-            rows = rows_needed(ctx, 0, height + 2 * pad)  # an empty page always has room: the size was limited to it
+                for number, line in enumerate(carried):
+                    line["baseline"] = ctx["baselines"][number]
+                    state["page"]["lines"].append(line)
+                state["line_index"] = len(carried) - 1
+                ctx["warnings"].append(f"'{placement['name']}' did not fit under the text above it, so it starts on a new page"
+                                       + (" together with the line that introduces it." if carried else "."))
+            start = state["line_index"] + 1 + (placement["space_above"] if carried else 0)
+            rows = rows_needed(ctx, start, height + 2 * pad)  # an empty page always has room: the size was limited to it
         top, bottom = image_band(ctx, start, start + rows - 1)
         y = top + (bottom - top - height) / 2
         margin = placement["side_margin_pt"] * px
@@ -484,15 +512,20 @@ def layout_text(paragraphs, ctx, indents=None):
         state["line_index"] = nxt
         state["line"] = {"baseline": ctx["baselines"][nxt], "items": []}
         state["page"]["lines"].append(state["line"])
+        if state["recent"] is not None:
+            state["recent"].append(state["line"])
         return True
 
     for words, indent in zip(paragraphs, indents):
         if isinstance(words, dict):                  # an image block, not a line of words
             place_image(words)
+            state["recent"] = None
             continue
         if not words:
+            state["recent"] = None                   # a blank line separates a paragraph from what follows
             advance_line(blank=True)
             continue
+        state["recent"] = []
         advance_line()
         line_start = ctx["left"] + min(indent * ctx["indent_px"], max_indent)
         wrap_start = line_start                      # where wrapped lines begin (moved right for bullets)

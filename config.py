@@ -344,6 +344,7 @@ IMAGE_SIZE_PRESETS = {"small": 0.25, "medium": 0.5, "large": 0.75, "fit": 1.0}
 IMAGE_SIZE_LABELS = {"small": "Small", "medium": "Medium", "large": "Large", "fit": "Fit to page width",
                      "custom": "Custom"}
 IMAGE_DEFAULT_SIZE = "medium"
+IMAGE_KEEP_WITH_LINES = 3         # a lead-in paragraph this short moves to the next page together with its picture
 IMAGE_PAD_PT = 3                  # clear space kept between an image and the ruled lines around it
 IMAGE_MAX_SIDE_MARGIN_PT = 60
 IMAGE_MAX_SPACE_LINES = 3         # most blank ruled lines that can be left above or below an image
