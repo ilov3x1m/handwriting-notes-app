@@ -13,6 +13,7 @@ from pathlib import Path
 import streamlit as st
 
 import app_core as core
+import blocks
 import config
 import images as image_tools
 
@@ -45,7 +46,7 @@ CONFIRM_KEEP = "Keep my edits"
 # Streamlit forgets the value of any widget that is not drawn during a run, for example the editor,
 # the seed and the profile choice while the OTHER screen is showing. These widget values are copied
 # into ordinary session keys ("kept_<key>") at the end of every run and put back when they are missing.
-REMEMBERED_WIDGETS = ("notes_text", "seed", "profile_choice", "preview_page", "profile_name")
+REMEMBERED_WIDGETS = ("notes_text", "seed", "profile_choice", "preview_page", "profile_name", "compact_layout", "inline_tables")
 
 
 # ---------------------------------------------------------------------------
@@ -113,6 +114,11 @@ def has_edits():
     return plain(current) != plain(extraction["notes_text"])
 
 
+def current_layout():
+    """The layout choice as app_core wants it (None = the default layout)."""
+    return core.layout_options(st.session_state.get("compact_layout", False), st.session_state.get("inline_tables", False))
+
+
 def show_error(error, headline="Something went wrong"):
     """An error the person can act on, with technical details tucked away."""
     where = f" ({error.step})" if getattr(error, "step", None) else ""
@@ -140,6 +146,8 @@ def replace_job(workspace, extraction, sha):
                             confirm_reextract=False)
     st.session_state["notes_text"] = extraction["notes_text"]
     st.session_state["kept_notes_text"] = extraction["notes_text"]
+    # A document with a table is laid out compactly unless the person turns it off; others keep the default layout.
+    st.session_state["compact_layout"] = st.session_state["kept_compact_layout"] = blocks.has_tables(extraction["notes_text"])
     for key in ("preview_page", "kept_preview_page"):
         st.session_state.pop(key, None)
     core.cleanup_workspace(old_workspace)
@@ -311,6 +319,15 @@ def review_text(extraction, profile):
 def generate(extraction, profile, text, verdict):
     st.subheader("4. Make the handwritten PDF")
     st.session_state.setdefault("seed", config.APP_DEFAULT_SEED)
+    has_table = blocks.has_tables(text)
+    st.checkbox("Compact layout", key="compact_layout",
+                help="Keeps tables in columns, drops blank lines after headings, keeps short groups of lines on one "
+                     "page and spaces the ruled lines a little closer. Your text and handwriting do not change.")
+    if has_table and not st.session_state.get("compact_layout"):
+        st.caption("This text contains a table. Turn on **Compact layout** to keep it together.")
+    elif has_table:
+        st.checkbox("Write each table row on one line when it fits", key="inline_tables",
+                    help="For example: Segment 1 (0-6 s): 0 -> 1.6 m/s - Acceleration. Rows that are too long stay in the table.")
     with st.expander("Advanced options"):
         seed = st.number_input("Handwriting variation (seed)", min_value=0, max_value=999999, step=1, key="seed",
                                help="The same text with the same number always gives the same pages. "
@@ -321,7 +338,7 @@ def generate(extraction, profile, text, verdict):
                    "Fix the problem shown above to turn this button on.")
     if st.button("Generate handwritten PDF", type="primary", disabled=disabled):
         current = st.session_state["result"]
-        fingerprint = core.document_fingerprint(text, st.session_state["images"])
+        fingerprint = core.document_fingerprint(text, st.session_state["images"], current_layout())
         if current and (current["profile"], current["seed"], current["text_hash"]) == (profile, seed, fingerprint):
             st.info("These pages are already up to date. See the preview below.")
             return
@@ -332,7 +349,8 @@ def generate(extraction, profile, text, verdict):
                 st.write("Checking the handwriting profile...")
                 st.write("Rendering handwritten pages...")
                 try:
-                    result = core.generate_pdf(st.session_state["workspace"], profile, text, seed, st.session_state["images"])
+                    result = core.generate_pdf(st.session_state["workspace"], profile, text, seed, st.session_state["images"],
+                                               current_layout())
                 except Exception as error:
                     failure = core.as_app_error(error)
                     status.update(label="The PDF could not be made", state="error", expanded=True)
@@ -360,7 +378,7 @@ def preview_and_download(extraction, profile, text):
     if not result:
         return
     st.subheader("5. Preview and download")
-    current = (profile, st.session_state.get("seed"), core.document_fingerprint(text, st.session_state["images"]))
+    current = (profile, st.session_state.get("seed"), core.document_fingerprint(text, st.session_state["images"], current_layout()))
     up_to_date = (result["profile"], result["seed"], result["text_hash"]) == current
     count = result["page_count"]
     if up_to_date:
@@ -368,7 +386,7 @@ def preview_and_download(extraction, profile, text):
         st.success(f"Your notes are ready: **{count}** page{'s' if count != 1 else ''}{pictures} "
                    f"(reMarkable 2 size, {config.PAGE_WIDTH:g} x {config.PAGE_HEIGHT:g} pt).")
     else:
-        st.warning("The text, images, handwriting or seed has changed since this PDF was made. "
+        st.warning("The text, images, layout, handwriting or seed has changed since this PDF was made. "
                    "Press **Generate handwritten PDF** again to update it. The download is hidden until then.")
     for message in result["warnings"]:
         st.warning(message)
@@ -560,7 +578,7 @@ def notes_body():
         preview_and_download(extraction, profile, text)
     result = st.session_state["result"]
     if result and (result["profile"], result["seed"], result["text_hash"]) == (
-            profile, st.session_state.get("seed"), core.document_fingerprint(text, st.session_state["images"])):
+            profile, st.session_state.get("seed"), core.document_fingerprint(text, st.session_state["images"], current_layout())):
         return 4, "Download your notes"
     return 3, "Check the text and make the PDF"
 

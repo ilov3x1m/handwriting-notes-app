@@ -10,6 +10,7 @@
 !/requirements.txt
 !/app.py
 !/app_core.py
+!/blocks.py
 !/config.py
 !/contact_sheet.py
 !/extract.py

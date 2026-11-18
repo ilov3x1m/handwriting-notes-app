@@ -20,6 +20,12 @@ The heuristics, and where they fail:
              first. Three or more columns, or text wrapped around images, may be misordered.
   footers    Page numbers and short lines repeated in the top/bottom strip on at least
              config.PDF_RUNNING_MIN_PAGES pages are dropped and counted in a warning.
+  table      Short pieces of text that share a baseline in at least config.PDF_TABLE_MIN_ROWS consecutive
+             rows with the same number of cells, lined up by left edge, centre or right edge, AND that look
+             like a table (drawn ruling lines among the cells, or a bold heading row over regular rows), are
+             read as a table: one "table_row" element per row, cells joined with " | " (as for PowerPoint
+             tables). Text that is merely laid out in columns has no such evidence and stays ordinary text.
+             Fails for cells that wrap onto a second line, and for tables with neither ruling nor a bold heading.
 
 Pages are never silently emptied: a page with no selectable text is reported as
 "no_text", and a page that is mostly an image or has garbled text is "uncertain".
@@ -249,7 +255,7 @@ def build_items(lines, page_width):
             items.append({"type": "bullet", "marker": None if marker == "bullet" else marker, "text": rest,
                           "marker_x0": line["marker_x0"] if line["marker_x0"] is not None else line["x0"],
                           "text_x0": line["text_x0"], "size": line["size"], "bold": line["bold"],
-                          "block": line["block"], "y1": line["y1"], "lines": 1})
+                          "block": line["block"], "y0": line["y0"], "y1": line["y1"], "lines": 1})
             continue
         if continues(previous, line, tolerance):
             previous["text"] = join_wrapped(previous["text"], line["text"])
@@ -258,7 +264,7 @@ def build_items(lines, page_width):
             continue
         items.append({"type": "paragraph", "marker": None, "text": line["text"], "marker_x0": line["x0"],
                       "text_x0": line["x0"], "size": line["size"], "bold": line["bold"],
-                      "block": line["block"], "y1": line["y1"], "lines": 1})
+                      "block": line["block"], "y0": line["y0"], "y1": line["y1"], "lines": 1})
     return items
 
 
@@ -288,7 +294,100 @@ def mark_headings(items, body_size, body_bold):
             item["type"] = "heading"
 
 
-def analyse_page(lines, page_width, page_height, document_body_size):
+def visual_rows(lines):
+    """Lines grouped into rows by vertical overlap: [[line, ...] left to right, ...] top to bottom."""
+    rows = []
+    for line in sorted(lines, key=lambda l: (l["y0"], l["x0"])):
+        if rows:
+            top, bottom = min(l["y0"] for l in rows[-1]), max(l["y1"] for l in rows[-1])
+            overlap = min(line["y1"], bottom) - max(line["y0"], top)
+            if overlap >= config.PDF_TABLE_ROW_OVERLAP * min(line["y1"] - line["y0"], bottom - top):
+                rows[-1].append(line)
+                continue
+        rows.append([line])
+    return [sorted(row, key=lambda l: l["x0"]) for row in rows]
+
+
+def cell_like(line):
+    """Short text without a bullet marker: what a table cell looks like."""
+    return (len(line["text"].split()) <= config.PDF_TABLE_MAX_CELL_WORDS and split_marker(line["text"])[0] is None)
+
+
+def aligned(columns, tolerance):
+    """Is every column's text lined up by left edge, centre or right edge across its rows?"""
+    for cells in columns:
+        spreads = [max(v) - min(v) for v in (
+            [c["x0"] for c in cells], [(c["x0"] + c["x1"]) / 2 for c in cells], [c["x1"] for c in cells])]
+        if min(spreads) > tolerance:
+            return False
+    return True
+
+
+def ruling_segments(page):
+    """Thin drawn lines on a page as (x0, y0, x1, y1): straight strokes, thin rectangles, stroked rectangle edges."""
+    segments = []
+    try:
+        drawings = page.get_drawings()
+    except Exception:
+        return segments
+    for drawing in drawings:
+        stroked = drawing.get("color") is not None
+        for item in drawing["items"]:
+            if item[0] == "l" and stroked:
+                (ax, ay), (bx, by) = item[1], item[2]
+                segments.append((min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)))
+            elif item[0] == "re":
+                rect = item[1]
+                if min(rect.width, rect.height) <= 2:
+                    segments.append((rect.x0, rect.y0, rect.x1, rect.y1))
+                elif stroked:
+                    segments.extend([(rect.x0, rect.y0, rect.x1, rect.y0), (rect.x0, rect.y1, rect.x1, rect.y1),
+                                     (rect.x0, rect.y0, rect.x0, rect.y1), (rect.x1, rect.y0, rect.x1, rect.y1)])
+    return segments
+
+
+def looks_like_table(run, rules, page_width):
+    """Evidence that aligned short text is a table: ruling through its area, or a bold heading over regular rows."""
+    cells = [l for row in run for l in row]
+    margin = 0.02 * page_width                      # a table's border sits a little outside its text
+    x0, y0 = min(l["x0"] for l in cells) - margin, min(l["y0"] for l in cells) - margin
+    x1, y1 = max(l["x1"] for l in cells) + margin, max(l["y1"] for l in cells) + margin
+    touching = sum(1 for sx0, sy0, sx1, sy1 in rules if sx0 <= x1 and sx1 >= x0 and sy0 <= y1 and sy1 >= y0)
+    if touching >= config.PDF_TABLE_MIN_RULES:
+        return True
+    body = [l for row in run[1:] for l in row]
+    return all(l["bold"] for l in run[0]) and not any(l["bold"] for l in body)
+
+
+def find_tables(lines, page_width, rules=()):
+    """(tables, remaining lines). A table is {"y0", "rows": [[cell text, ...], ...]}; see the module docstring."""
+    rows = visual_rows(lines)
+    tolerance = config.PDF_TABLE_ALIGN_TOLERANCE * page_width
+    tables, used, index = [], set(), 0
+    while index < len(rows):
+        row = rows[index]
+        if len(row) < 2 or not all(cell_like(l) for l in row):
+            index += 1
+            continue
+        run = [row]
+        while index + len(run) < len(rows):
+            candidate = rows[index + len(run)]
+            if len(candidate) != len(row) or not all(cell_like(l) for l in candidate):
+                break
+            columns = [[r[c] for r in run + [candidate]] for c in range(len(row))]
+            if not aligned(columns, tolerance):
+                break
+            run.append(candidate)
+        if len(run) >= config.PDF_TABLE_MIN_ROWS and looks_like_table(run, rules, page_width):
+            tables.append({"y0": min(l["y0"] for l in run[0]), "rows": [[l["text"] for l in r] for r in run]})
+            used.update(id(l) for r in run for l in r)
+            index += len(run)
+        else:
+            index += 1
+    return tables, [l for l in lines if id(l) not in used]
+
+
+def analyse_page(lines, page_width, page_height, document_body_size, rules=()):
     """Raw slide fields (title, title_source, elements) for one page's remaining lines."""
     lines = drop_duplicates(lines)
     body_size, body_bold = body_statistics(lines)
@@ -299,6 +398,7 @@ def analyse_page(lines, page_width, page_height, document_body_size):
         body_size, body_bold = body_statistics(rest)  # the title no longer counts as "body"
     else:
         body_size = document_body_size
+    tables, rest = find_tables(rest, page_width, rules)          # table rows are taken out before columns are looked for
     items = []
     for column in split_columns(rest, page_width) if rest else []:
         column_items = build_items(top_to_bottom(column), page_width)
@@ -306,11 +406,21 @@ def analyse_page(lines, page_width, page_height, document_body_size):
         mark_headings(column_items, body_size, body_bold)
         items.extend(column_items)
     elements = []
+
+    def table_elements(table):
+        return [{"type": "table_row", "text": " | ".join(cells), "level": 0, "structure": "inferred", "cells": cells}
+                for cells in table["rows"]]
+
+    waiting = sorted(tables, key=lambda t: t["y0"])
     for item in items:
+        while waiting and waiting[0]["y0"] < item["y0"]:      # a table goes where it sits on the page
+            elements.extend(table_elements(waiting.pop(0)))
         element = {"type": item["type"], "text": item["text"], "level": item["level"], "structure": "inferred"}
         if item.get("marker"):
             element["marker"] = item["marker"]
         elements.append(element)
+    for table in waiting:
+        elements.extend(table_elements(table))
     return title, ("inferred_font_size" if title else "none"), elements
 
 
@@ -362,7 +472,7 @@ def extract_pdf(path):
                 slides.append({"number": number, "title": None, "title_source": "none", "status": status,
                                "elements": [], "warnings": warnings})
                 continue
-            title, title_source, elements = analyse_page(lines, width, height, document_body_size)
+            title, title_source, elements = analyse_page(lines, width, height, document_body_size, ruling_segments(page))
             slides.append({"number": number, "title": title, "title_source": title_source, "status": status or "ok",
                            "elements": elements, "warnings": warnings})
     finally:

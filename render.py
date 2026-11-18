@@ -28,6 +28,12 @@ Typographic quotes and dashes become ASCII; any other character becomes "?"
 with a warning. Each newline in the input starts a new line; blank lines leave
 a blank ruled line; runs of spaces count as one word gap.
 
+Compact layout (--compact, or layout="compact"): tables written as "a | b | c" rows are kept in columns inside
+a ruled box (long cells wrap, a table that runs onto a second page repeats its heading row), blank lines after
+headings are dropped, short groups of lines are kept together on one page, and the ruled lines sit a little
+closer (see blocks.py). With --inline-tables each table row becomes one line where it fits:
+"Segment 1 (0-6 s): 0 -> 1.6 m/s - Acceleration". The default layout does none of this and is unchanged.
+
 Images (graphs, diagrams, photos): a line like  [image: graph.png | size=large | align=center]  in the input
 puts that picture at that spot. Pictures take whole ruled lines, keep their shape, are never cropped, and are
 embedded in the PDF as separate, losslessly stored images (see images.py), not merged into the handwriting layer.
@@ -47,6 +53,7 @@ from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
+import blocks
 import config
 import images as pictures          # (a parameter below is called `images`, so the module gets another name here)
 from extract import ExtractError
@@ -311,8 +318,11 @@ def transform_glyph(glyph, rng, base_scale, jitter=True):
 # Layout context
 # ---------------------------------------------------------------------------
 
-def build_context(library, style, seed=None):
-    """Everything layout needs: page geometry in pixels, gaps, random source, extents."""
+def build_context(library, style, seed=None, compact=False):
+    """Everything layout needs: page geometry in pixels, gaps, random source, extents.
+
+    `compact` uses the tighter ruled-line spacing (config.RENDER_COMPACT_LINE_PITCH_PT), but never closer than
+    the writer's tallest-plus-deepest glyphs need."""
     px = config.EXTRACT_DPI / 72  # render pixels per point
     glyph_px = px * config.RENDER_GLYPH_SCALE / library["pixels_per_point"]
     rng = random.Random(seed)
@@ -339,6 +349,8 @@ def build_context(library, style, seed=None):
     page_w, page_h = round(config.PAGE_WIDTH * px), round(config.PAGE_HEIGHT * px)
     left, right = config.MARGIN_LEFT * px, (config.PAGE_WIDTH - config.MARGIN_RIGHT) * px
     pitch = config.RENDER_LINE_PITCH_PT * px
+    if compact:
+        pitch = min(pitch, max(config.RENDER_COMPACT_LINE_PITCH_PT * px, above + below + 1))
     first = config.MARGIN_TOP * px + above
     bottom_limit = (config.PAGE_HEIGHT - config.MARGIN_BOTTOM) * px
     baselines = []
@@ -352,7 +364,9 @@ def build_context(library, style, seed=None):
     warnings = list(style["warnings"])
     if above + below > pitch:
         warnings.append(f"Tallest and deepest glyphs ({(above + below) / px:.0f} pt together) can exceed the "
-                        f"{config.RENDER_LINE_PITCH_PT} pt line pitch; neighbouring lines might touch.")
+                        f"{pitch / px:.0f} pt line pitch; neighbouring lines might touch.")
+    widths = [g["image"].width for c, group in library["samples"].items() if c.isalnum() for g in group]
+    average_advance = (sum(widths) / len(widths) if widths else 14 * px / glyph_px) * glyph_px
     return {
         "px": px, "glyph_px": glyph_px, "rng": rng, "library": library, "fallback": fallback,
         "page_size": (page_w, page_h), "left": left, "right": right, "baselines": baselines,
@@ -363,6 +377,8 @@ def build_context(library, style, seed=None):
         # below / above its line (images keep clear of both), and how many images were placed.
         "pitch": pitch, "content_top": config.MARGIN_TOP * px, "reach_above": above, "reach_below": below,
         "images_placed": 0,
+        # Compact layout: typical width of one handwritten character (for deciding whether a row fits).
+        "compact": compact, "avg_advance": average_advance,
     }
 
 
@@ -434,7 +450,7 @@ def layout_text(paragraphs, ctx, indents=None):
     max_indent = config.RENDER_MAX_INDENT_FRACTION * (ctx["right"] - ctx["left"])
 
     def new_page():
-        state["page"] = {"lines": [], "images": [], "baselines": ctx["baselines"]}
+        state["page"] = {"lines": [], "images": [], "rules": [], "baselines": ctx["baselines"]}
         pages.append(state["page"])
         state["line_index"] = -1
 
@@ -516,15 +532,7 @@ def layout_text(paragraphs, ctx, indents=None):
             state["recent"].append(state["line"])
         return True
 
-    for words, indent in zip(paragraphs, indents):
-        if isinstance(words, dict):                  # an image block, not a line of words
-            place_image(words)
-            state["recent"] = None
-            continue
-        if not words:
-            state["recent"] = None                   # a blank line separates a paragraph from what follows
-            advance_line(blank=True)
-            continue
+    def place_text(words, indent):
         state["recent"] = []
         advance_line()
         line_start = ctx["left"] + min(indent * ctx["indent_px"], max_indent)
@@ -558,6 +566,218 @@ def layout_text(paragraphs, ctx, indents=None):
             at_start = False
             if has_marker and index == 0:
                 wrap_start = x + ctx["bullet_gap"]   # text after the marker starts here; wrapped lines align to it
+
+    # ---- compact layout: tables, keep-together groups -------------------------------------------------------
+
+    def lines_so_far():
+        return sum(len(page["lines"]) for page in pages)
+
+    def snapshot():
+        """Everything a group needs to put back if its trial layout is rejected."""
+        page = state["page"]
+        return {"pages": len(pages), "page": page, "lines": len(page["lines"]) if page else 0,
+                "images": len(page["images"]) if page else 0, "rules": len(page["rules"]) if page else 0,
+                "line_index": state["line_index"], "line": state["line"],
+                "recent": None if state["recent"] is None else list(state["recent"]),
+                "rng": ctx["rng"].getstate(), "last": dict(ctx["last_sample"]),
+                "warnings": len(ctx["warnings"]), "placed": ctx["images_placed"]}
+
+    def restore(snap):
+        del pages[snap["pages"]:]
+        page = state["page"] = snap["page"]
+        if page:
+            del page["lines"][snap["lines"]:]
+            del page["images"][snap["images"]:]
+            del page["rules"][snap["rules"]:]
+        state.update(line_index=snap["line_index"], line=snap["line"], recent=snap["recent"])
+        ctx["rng"].setstate(snap["rng"])
+        ctx["last_sample"].clear()
+        ctx["last_sample"].update(snap["last"])
+        del ctx["warnings"][snap["warnings"]:]
+        ctx["images_placed"] = snap["placed"]
+
+    def page_of(line):
+        for page in reversed(pages[-3:]):
+            if any(line is other for other in page["lines"]):
+                return page
+        return None
+
+    def place_group(group, allow_move=True):
+        """Lay a group out; if it was split across pages when it did not have to be, take it back and start it
+        on a fresh page instead, unless that would leave too much of this page blank."""
+        items, indents, mode = group["items"], group["indents"], group["mode"]
+        snap, rows_before, pages_before = snapshot(), lines_so_far(), len(pages)
+        had_content = state["page"] is not None and state["line_index"] >= 0
+        free_rows = len(ctx["baselines"]) - (state["line_index"] + 1) if state["page"] is not None else len(ctx["baselines"])
+        lead_page, body_first = None, None
+        for number, (entry, indent) in enumerate(zip(items, indents)):
+            if mode == "start" and number == len(items) - 1:
+                lead_page = state["page"]
+            place_entry(entry, indent)
+            if mode == "start" and number == len(items) - 1 and state["recent"]:
+                body_first = state["recent"][0]
+        split = len(pages) > pages_before and pages_before > 0
+        if mode == "start":
+            split = (lead_page is not None and body_first is not None and page_of(body_first) is not lead_page)
+        if not (allow_move and had_content and split):
+            return
+        used = lines_so_far() - rows_before
+        fits_a_page = used <= len(ctx["baselines"]) or mode == "start"
+        if fits_a_page and free_rows <= config.KEEP_MAX_WASTE_FRACTION * len(ctx["baselines"]):
+            restore(snap)
+            new_page()
+            place_group(group, allow_move=False)
+
+    def place_table(block):
+        """Rows of cells in aligned columns, with a ruled box and column lines.
+
+        Each column is as wide as its widest cell if the table fits the page; otherwise the columns share the
+        width and long cells wrap inside their column (a row then takes several ruled lines, never split between
+        pages). A table that runs onto another page breaks between rows and repeats its heading row there. A
+        table that cannot fit even with every cell wrapped is written as plain lines."""
+        rows, header = block["rows"], block["header"]
+        columns, available = len(rows[0]), ctx["right"] - ctx["left"]
+        word_gap, letter_gap, px = ctx["word_gap"], ctx["letter_gap"], ctx["px"]
+
+        def plain_lines(reason):
+            ctx["warnings"].append(reason)
+            for row in rows:
+                joined = []
+                for number, cell in enumerate(row):
+                    joined.extend(cell + (["|"] if number < columns - 1 else []))
+                place_text(joined, 0)
+
+        built = [[[[build_item(c, ctx) for c in word] for word in cell] for cell in row] for row in rows]
+        word_w = [[[word_width(w, letter_gap) for w in cell] for cell in row] for row in built]
+        narrowest = [max(max(row[c]) for row in word_w) for c in range(columns)]
+        # A column wants the width of its widest DATA cell (a heading can wrap); never less than its widest word.
+        body = word_w[1:] if header and len(word_w) > 1 else word_w
+        natural = [max(narrowest[c], max(sum(row[c]) + word_gap * (len(row[c]) - 1) for row in body)) for c in range(columns)]
+        data_rows = rows[1:] if header and len(rows) > 1 else rows
+        numeric = [all(any(ch.isdigit() for ch in " ".join(row[c])) for row in data_rows) for c in range(columns)]
+        gap, widths = None, None
+        for candidate in (config.TABLE_COLUMN_GAP_PT * px, config.TABLE_MIN_COLUMN_GAP_PT * px):
+            gap = candidate
+            usable = available - gap * columns
+            if sum(natural) <= usable:                   # everything fits as written
+                widths = list(natural)
+                break
+        if widths is None:
+            usable = available - gap * columns
+            if sum(narrowest) > usable:
+                return plain_lines("A table was too wide to keep in columns, so its rows are written as lines.")
+            # Numbers keep their full width; text columns share what is left and wrap inside it.
+            fixed = [natural[c] if numeric[c] else narrowest[c] for c in range(columns)]
+            if sum(fixed) > usable:
+                fixed = list(narrowest)
+            flexible = [c for c in range(columns) if fixed[c] < natural[c]]
+            spare = usable - sum(fixed)
+            wants = {c: natural[c] - fixed[c] for c in flexible}
+            widths = list(fixed)
+            for c in flexible:
+                widths[c] += min(wants[c], spare * wants[c] / sum(wants.values()))
+        # Wrap every cell to its column.
+        wrapped = []
+        for r, row in enumerate(built):
+            cells = []
+            for c, cell in enumerate(row):
+                lines, current, current_width = [], [], 0.0
+                for number, word in enumerate(cell):
+                    w = word_w[r][c][number]
+                    if current and current_width + word_gap + w > widths[c] + 1e-6:
+                        lines.append(current)
+                        current, current_width = [], 0.0
+                    current_width += (word_gap if current else 0) + w
+                    current.append(word)
+                lines.append(current)
+                cells.append(lines)
+            wrapped.append(cells)
+        edge, starts, x = ctx["left"], [], ctx["left"] + gap / 2
+        for c in range(columns):
+            starts.append(x)
+            x += widths[c] + gap
+        box_right = edge + sum(widths) + gap * columns
+
+        def write_row(r):
+            """Write row r on the next ruled lines; returns (first, last) line indexes and the line objects."""
+            count = max(len(lines) for lines in wrapped[r])
+            used = []
+            for number in range(count):
+                advance_line()
+                used.append((state["line_index"], state["line"]))
+                for c, lines in enumerate(wrapped[r]):
+                    if number >= len(lines):
+                        continue
+                    x = starts[c]
+                    for index, word in enumerate(lines[number]):
+                        x += word_gap if index else 0
+                        for item in word:
+                            state["line"]["items"].append((x, item))
+                            x += item["image"].width + letter_gap
+                        x -= letter_gap
+            return used
+
+        segments = []                                    # one per page the table appears on
+        if state["page"] is None:
+            new_page()                                   # a table can be the very first thing in a document
+        for r in range(len(rows)):
+            need = max(len(lines) for lines in wrapped[r])
+            room = len(ctx["baselines"]) - (state["line_index"] + 1) if state["page"] is not None else len(ctx["baselines"])
+            if state["page"] is not None and state["line_index"] >= 0 and need > room:
+                new_page()                               # this row would be split between pages: start a new one
+            current = segments[-1] if segments else None
+            if current is None or current["page"] is not state["page"]:
+                if current is not None and header and len(current["rows"]) == 1:
+                    for _, line in current["lines"][0]:  # only the heading fitted: take it back, it would be stranded
+                        for position, other in enumerate(current["page"]["lines"]):
+                            if other is line:
+                                del current["page"]["lines"][position]
+                                break
+                    segments.pop()
+                current = {"page": state["page"], "rows": [], "lines": []}
+                segments.append(current)
+                if header and r > 0:                     # a continuation page repeats the heading row
+                    used = write_row(0)
+                    current["rows"].append((used[0][0], used[-1][0]))
+                    current["lines"].append(used)
+            used = write_row(r)
+            current["rows"].append((used[0][0], used[-1][0]))
+            current["lines"].append(used)
+        state["recent"] = None
+
+        for segment in segments:
+            top = image_band(ctx, segment["rows"][0][0], segment["rows"][0][0])[0] + 1
+            bottom = ctx["baselines"][segment["rows"][-1][1]]
+            rules = segment["page"]["rules"]
+            rules.extend([(edge, top, box_right, top), (edge, top, edge, bottom), (box_right, top, box_right, bottom)])
+            for c in range(1, columns):
+                x = starts[c] - gap / 2
+                rules.append((x, top, x, bottom))
+            for number, (_, last) in enumerate(segment["rows"]):
+                y = ctx["baselines"][last]               # a rule under each row, on the ruled line it was written on
+                heavy = header and number == 0
+                rules.append((edge, y, box_right, y))
+                if heavy:
+                    rules.append((edge, y + 2, box_right, y + 2))
+
+    def place_entry(entry, indent):
+        if isinstance(entry, dict):
+            kind = entry.get("kind")
+            if kind == "table":
+                place_table(entry)
+            elif kind == "group":
+                place_group(entry)
+            else:                                        # an image block
+                place_image(entry)
+                state["recent"] = None
+        elif not entry:
+            state["recent"] = None                       # a blank line separates a paragraph from what follows
+            advance_line(blank=True)
+        else:
+            place_text(entry, indent)
+
+    for entry, indent in zip(paragraphs, indents):
+        place_entry(entry, indent)
     return pages
 
 
@@ -582,6 +802,17 @@ def compose_page(page, ctx):
 def px_to_pdf_y(row_px, ctx):
     """Pixel row (down from the page top) -> PDF y (up from the page bottom), in points."""
     return config.PAGE_HEIGHT - row_px / ctx["px"]
+
+
+def draw_rules(pdf, page, ctx):
+    """The ruled box and column lines of tables, as vector lines (under the handwriting)."""
+    if not page.get("rules"):
+        return
+    pdf.setStrokeGray(config.TABLE_RULE_GRAY)
+    pdf.setLineWidth(config.TABLE_RULE_WIDTH)
+    for x0, y0, x1, y1 in page["rules"]:
+        pdf.line(x0 / ctx["px"], px_to_pdf_y(y0, ctx), x1 / ctx["px"], px_to_pdf_y(y1, ctx))
+    pdf.setLineWidth(config.RULE_WIDTH)
 
 
 def draw_images(pdf, page, ctx):
@@ -614,6 +845,7 @@ def write_pdf(pages, ctx, path):
         for baseline in page["baselines"]:
             y = px_to_pdf_y(baseline, ctx)
             pdf.line(0, y, config.PAGE_WIDTH, y)
+        draw_rules(pdf, page, ctx)
         draw_images(pdf, page, ctx)
         pdf.drawImage(ImageReader(compose_page(page, ctx)), 0, 0, config.PAGE_WIDTH, config.PAGE_HEIGHT, mask="auto")
         pdf.showPage()
@@ -664,11 +896,120 @@ def merge_images(paragraphs, indents, blocks):
     return merged, merged_indents
 
 
-def render_text(text, glyph_dir, seed=None, images=None):
+LAYOUTS = ("standard", "compact")
+TABLE_STYLES = ("grid", "inline")
+
+
+def estimated_width(text, ctx):
+    """About how wide `text` will be when written, in pixels (no glyphs are built, so nothing random is used)."""
+    words = text.split()
+    return (sum(len(w) for w in words) * (ctx["avg_advance"] + ctx["letter_gap"])
+            + max(0, len(words) - 1) * ctx["word_gap"])
+
+
+def table_entries(entry, ctx, table_style):
+    """Layout entries for one table: a table block, or (inline style) one line per row when every row fits a line.
+
+    When the inline style was asked for but cannot be used, the table is kept and a note says why."""
+    rows, header = entry["rows"], entry["header"]
+    if table_style == "inline":
+        if not header:
+            ctx["warnings"].append("A table has no heading row to name its columns, so it was kept as a table "
+                                   "instead of being written one row per line.")
+        else:
+            records = [blocks.inline_record(rows[0], row) for row in rows[1:]]
+            limit = (ctx["right"] - ctx["left"]) * config.INLINE_FIT_FRACTION
+            if records and all(estimated_width(record, ctx) <= limit for record in records):
+                return [record.split() for record in records]
+            ctx["warnings"].append("The rows of a table are too long to write on one line at this handwriting size, "
+                                   "so it was kept as a table.")
+    return [{"kind": "table", "rows": [[cell.split() for cell in row] for row in rows], "header": header}]
+
+
+def compact_entries(text, ctx, table_style="grid"):
+    """The text as layout entries for the compact layout: [(entry, indent, end)].
+
+    `end` is how many source lines the entry covers (counted from the start), which is how an image's
+    "after line N" finds its place. Entries are words, blank lines ([]), tables, or keep-together groups.
+    """
+    lines = text.split("\n")
+    entries = blocks.group(blocks.compact(blocks.analyze(lines)))
+
+    def convert(item):
+        if item["kind"] == "table":
+            return [(e, 0) for e in table_entries(item, ctx, table_style)]
+        line = item["text"]
+        return [(line.split(), len(line) - len(line.lstrip(" ")))]
+
+    result = []
+    for entry in entries:
+        if entry["kind"] == "blank":
+            result.append(([], 0, entry["last"] + 1))
+        elif entry["kind"] == "group":
+            items, indents, ends = [], [], []
+            for item in entry["items"]:
+                for converted, indent in convert(item):
+                    items.append(converted)
+                    indents.append(indent)
+                    ends.append(item["last"] + 1)
+            result.append(({"kind": "group", "items": items, "indents": indents, "ends": ends, "mode": entry["mode"]},
+                           0, entry["last"] + 1))
+        else:
+            for converted, indent in convert(entry):
+                result.append((converted, indent, entry["last"] + 1))
+    return result
+
+
+def merge_images_by_source(entries, image_blocks):
+    """Put image blocks into compact entries by "after line N" (N counts source lines).
+
+    An image whose spot is inside a keep-together group splits the group there, so it still lands between the
+    same two lines of text. Returns (paragraphs, indents) for layout_text."""
+    waiting = sorted(enumerate(image_blocks), key=lambda pair: (pair[1]["placement"]["after_line"], pair[0]))
+    merged, indents, index = [], [], 0
+
+    def add(entry, indent=0):
+        merged.append(entry)
+        indents.append(indent)
+
+    def flush(upto):
+        nonlocal index
+        while index < len(waiting) and waiting[index][1]["placement"]["after_line"] <= upto:
+            add(waiting[index][1])
+            index += 1
+
+    flush(0)
+    for entry, indent, end in entries:
+        if isinstance(entry, dict) and entry.get("kind") == "group" and index < len(waiting):
+            cut = next((n for n, e in enumerate(entry["ends"][:-1])
+                        if waiting[index][1]["placement"]["after_line"] <= e), None)
+            if cut is not None:
+                add({"kind": "group", "items": entry["items"][:cut + 1], "indents": entry["indents"][:cut + 1],
+                     "ends": entry["ends"][:cut + 1], "mode": "all"})
+                flush(entry["ends"][cut])
+                for item, item_indent, item_end in zip(entry["items"][cut + 1:], entry["indents"][cut + 1:], entry["ends"][cut + 1:]):
+                    add(item, item_indent)
+                    flush(item_end)
+                continue
+        add(entry, indent)
+        flush(end)
+    flush(10 ** 9)
+    return merged, indents
+
+
+def render_text(text, glyph_dir, seed=None, images=None, layout="standard", table_style="grid"):
     """Whole pipeline up to (not including) the PDF. Returns (pages, ctx, warnings, normalized text).
 
     `images` (optional) is a list of placement dicts, each with its file bytes in "data" (see images.py).
+    `layout` is "standard" (the default: every line is written as it is, nothing about the text is
+    interpreted) or "compact" (see blocks.py: tables kept in columns, blank lines after headings dropped,
+    short groups kept on one page, tighter ruled lines). `table_style` "inline" writes each table row as one line
+    where it fits. Standard output is exactly what it was before these options existed.
     """
+    if layout not in LAYOUTS:
+        raise ExtractError(f"Unknown layout '{layout}'. Use one of: " + ", ".join(LAYOUTS) + ".")
+    if table_style not in TABLE_STYLES:
+        raise ExtractError(f"Unknown table style '{table_style}'. Use one of: " + ", ".join(TABLE_STYLES) + ".")
     if not text.strip():
         raise ExtractError("The text to render is empty.")
     library = load_glyph_library(glyph_dir)
@@ -676,10 +1017,14 @@ def render_text(text, glyph_dir, seed=None, images=None):
     style = load_style(glyph_dir)
     text, warnings = normalize_text(text, keep=BULLET if BULLET in library["samples"] else "")
     check_letters_available(text, library)
-    ctx = build_context(library, style, seed)
-    paragraphs, indents = split_paragraphs(text), split_indents(text)
-    if images:
-        paragraphs, indents = merge_images(paragraphs, indents, [make_image_block(p) for p in images])
+    ctx = build_context(library, style, seed, compact=layout == "compact")
+    if layout == "compact":
+        blocks_to_place = [make_image_block(p) for p in images] if images else []
+        paragraphs, indents = merge_images_by_source(compact_entries(text, ctx, table_style), blocks_to_place)
+    else:
+        paragraphs, indents = split_paragraphs(text), split_indents(text)
+        if images:
+            paragraphs, indents = merge_images(paragraphs, indents, [make_image_block(p) for p in images])
     pages = layout_text(paragraphs, ctx, indents)
     return pages, ctx, ctx["warnings"] + baseline_warnings + warnings, text
 
@@ -693,6 +1038,10 @@ def parse_args(argv=None):
     parser.add_argument("--output", help="output PDF (default: output/<name>_<user>.pdf)")
     parser.add_argument("--seed", type=int, help="random seed, for a reproducible result")
     parser.add_argument("--preview", action="store_true", help="also write PNG previews to output/preview/")
+    parser.add_argument("--compact", action="store_true",
+                        help="compact layout: tables in columns, tighter spacing, short groups kept on one page")
+    parser.add_argument("--inline-tables", action="store_true",
+                        help="with --compact: write each table row on one line when it fits")
     return parser.parse_args(argv)
 
 
@@ -714,7 +1063,9 @@ def run(args):
     text, name = read_input(args)
     # "[image: graph.png | size=large]" lines put a picture there; paths are relative to the notes file.
     text, placements = pictures.extract_markers(text, os.path.dirname(os.path.abspath(args.input)) if args.input else ".")
-    pages, ctx, warnings, _ = render_text(text, config.GLYPHS_DIR / args.user, args.seed, placements)
+    pages, ctx, warnings, _ = render_text(text, config.GLYPHS_DIR / args.user, args.seed, placements,
+                                          layout="compact" if args.compact else "standard",
+                                          table_style="inline" if args.inline_tables else "grid")
 
     output = args.output and os.path.abspath(args.output) or str(config.OUTPUT_DIR / f"{name}_{args.user}.pdf")
     os.makedirs(os.path.dirname(output), exist_ok=True)

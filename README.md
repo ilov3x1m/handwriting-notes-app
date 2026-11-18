@@ -13,6 +13,7 @@ It started as an accessibility project: a tool for students who cannot easily wr
 - **Spacing measurement.** Measures letter and word spacing from the handwritten sample sentence.
 - **Slide text extraction.** Reads `.pptx` files directly. Reads text-based PDFs by inferring titles, bullets and indentation from the layout.
 - **Handwritten rendering.** Writes text onto ruled pages with random glyph choice, small size and angle variation, baseline correction, handwritten punctuation, bullets and indentation. A fixed seed gives the same pages every time.
+- **Compact layout (opt-in).** Tables stay tables: a table in a PDF or PowerPoint is written in aligned columns inside a ruled box (long cells wrap, a table that runs onto a second page repeats its heading row). Headings stay with what follows them, short groups of lines stay on one page, and unneeded blank lines are dropped. The default layout is untouched. See *Compact layout* below.
 - **Images, graphs and diagrams.** Put PNG, JPG or WEBP pictures between your handwritten lines, for example a lab graph with its axes and labels. They keep their shape, are never cropped, stay sharp (stored in the PDF as separate lossless images, not merged into the handwriting), and text can never overlap them. See *Add images* below.
 - **Streamlit app.** Upload slides, check and edit the extracted text, add images, generate the PDF, preview it and download it. A second screen creates new handwriting profiles from a completed template.
 - **Tolerant of reMarkable exports.** If the tablet grows a page's bounds because of a stray mark outside the page, the page is trimmed back to the template area in memory, but only when the printed boxes provably line up there. Otherwise the app explains how to export again. Your uploaded file is never modified.
@@ -79,6 +80,21 @@ python render.py --input output/deck_notes.txt --user yourname --seed 1 --previe
 python render.py --text "Hello, world!" --user yourname
 ```
 
+## Compact layout
+
+Tick **Compact layout** in step 4 of the app (it is ticked for you when the document contains a table). It:
+
+- keeps a table together as a table: columns sized to their contents, numbers kept whole, long text wrapped inside its column, a ruled box drawn around it, and the heading row repeated if the table has to continue on another page;
+- drops the blank line after headings and labels, and collapses runs of blank lines to one;
+- keeps a heading with the first lines under it, a short group of lines (up to six) on one page, and a table together when it fits a page, but never leaves more than half a page blank just to do so;
+- spaces the ruled lines a little closer (34 pt instead of 38 pt, never closer than your handwriting allows).
+
+Optionally tick **Write each table row on one line when it fits** to get lines like `Segment 1 (0-6 s): 0 -> 1.6 m/s - Acceleration`. A row that would not fit on one line keeps the table, and the app says so.
+
+From the command line: `python render.py --input notes.txt --user yourname --compact` (add `--inline-tables` for one-line rows). Without these options nothing changes: the default layout produces exactly the same pages as before.
+
+In the notes text a table is a run of lines with cells separated by ` | `, which is what the slide extractor writes. In a PDF, text is read as a table only when it is lined up in at least three rows and has ruling lines or a bold heading row; plain text that is merely laid out in columns stays ordinary text.
+
 ## Add images
 
 Open **Add images (optional)** under the text editor (after you have loaded a document):
@@ -106,7 +122,7 @@ Quality: pixels are stored losslessly, so graph labels stay as sharp as the orig
 python -m unittest discover -s tests
 ```
 
-The suite has 478 tests. On the author's machine, with private handwriting data and a real slide deck available, all 478 run and pass. On a fresh clone of this repository, 459 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a completed reMarkable PDF and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for the expanded-page export fix.
+The suite has 571 tests. On the author's machine, with private handwriting data and a real slide deck available, all 571 run and pass. On a fresh clone of this repository, 552 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a completed reMarkable PDF and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for the expanded-page export fix.
 
 ## Project layout
 
@@ -119,6 +135,7 @@ The suite has 478 tests. On the author's machine, with private handwriting data 
 | `slides.py`, `slides_pdf.py` | Slide and PDF text extraction |
 | `render.py` | Handwritten page rendering (text and images) |
 | `images.py` | Loading, checking and sizing pictures for the pages |
+| `blocks.py` | Structure of the notes text for the compact layout: tables, labels, groups, one-line rows |
 | `app.py`, `app_core.py` | Streamlit interface and its logic |
 | `templates/` | Blank V1 and V2 templates and layouts |
 | `tests/` | Unit and interface tests with synthetic fixtures |
@@ -130,6 +147,7 @@ The blank template page for punctuation looks like this:
 ## Current limitations
 
 - Letters are written one by one, not connected.
+- The compact layout reads structure from the notes text (pipe-separated tables, short heading-like lines), so an unusual document can be mis-read; turn the option off for it. A PDF table is only recognised with ruling lines or a bold heading row and short cells; cells that wrap onto a second line, and tables drawn as pictures, are not recognised. Tables do not span columns or merge cells.
 - Images are placed between lines of text and take whole ruled lines; text does not wrap around the side of a picture. Pictures in the original PowerPoint or PDF are not imported automatically (add them yourself). Only PNG, JPG and WEBP are accepted (a GIF or SVG must be saved as PNG first), and animated files use their first frame.
 - Letter spacing and baseline variation are approximate measurements from one sample sentence.
 - PowerPoint structure is read directly, but PDF structure (titles, bullets, indentation) is guessed. Only a few PDF exports have been tried.

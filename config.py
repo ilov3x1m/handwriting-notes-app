@@ -329,11 +329,30 @@ PDF_MIN_PAGE_CHARS = 3              # fewer non-space characters than this = "no
 PDF_IMAGE_COVERAGE = 0.5            # image area fraction that makes a low-text page "uncertain"
 PDF_IMAGE_LOW_TEXT_CHARS = 40
 PDF_GARBLED_RATIO = 0.2             # share of replacement/private-use characters that makes a page "uncertain"
+PDF_TABLE_MIN_ROWS = 3              # aligned rows of cells (header included) needed to read text as a table
+PDF_TABLE_MAX_CELL_WORDS = 6        # longer pieces of text are prose, not table cells
+PDF_TABLE_ALIGN_TOLERANCE = 0.02    # cell left edges closer than this share of the page width are one column
+PDF_TABLE_MIN_RULES = 3             # thin drawn lines inside the cells' area that count as a table's ruling
+PDF_TABLE_ROW_OVERLAP = 0.5         # two lines share a table row when this much of their height overlaps
 
 # --- Indentation and bullets in the renderer (render.py) ---
 RENDER_INDENT_PT_PER_SPACE = 6      # each leading space of a line indents it this far
 RENDER_MAX_INDENT_FRACTION = 0.5    # indentation never exceeds this fraction of the line width
 RENDER_BULLET_GAP_PT = 8            # gap between a bullet marker and its text
+
+# --- Compact layout: tables, grouping, tighter spacing (blocks.py, render.py) ---
+# Everything here only applies when a document is rendered with layout="compact"; the default layout never reads it.
+RENDER_COMPACT_LINE_PITCH_PT = 34   # ruled-line spacing in compact layout (never closer than the glyphs allow)
+COMPACT_LABEL_MAX_WORDS = 8         # a line this short that does not end like a sentence is a heading/label
+COMPACT_GROUP_MAX_LINES = 6         # a run of at most this many consecutive lines is kept together on one page
+KEEP_MAX_WASTE_FRACTION = 0.5       # never leave more than this share of a page blank just to keep a block together
+TABLE_MIN_ROWS = 2                  # pipe-separated lines needed to count as a table
+TABLE_MIN_COLUMNS = 2
+TABLE_COLUMN_GAP_PT = 16            # space between table columns when there is room
+TABLE_MIN_COLUMN_GAP_PT = 12        # closest the columns are squeezed before a table is written as plain lines
+TABLE_RULE_GRAY = 0.45              # grid lines drawn around and inside a table
+TABLE_RULE_WIDTH = 0.8
+INLINE_FIT_FRACTION = 0.92          # an inline row must fit this share of the line width or the table stays a table
 
 # --- Images inside the handwritten pages (images.py, render.py) ---
 IMAGE_FORMATS = ("PNG", "JPEG", "WEBP")   # checked from the file's real contents, never from its name

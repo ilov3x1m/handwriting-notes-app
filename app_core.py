@@ -31,6 +31,7 @@ import pymupdf
 from PIL import Image, ImageDraw, ImageFont
 
 import config
+import blocks
 import extract
 import images as image_tools
 import render
@@ -390,9 +391,17 @@ def text_fingerprint(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def document_fingerprint(text, images=None):
-    """Identifies the text AND its pictures with their settings. Equal to text_fingerprint(text) when
-    there are no pictures, so a PDF made from text alone is recognised exactly as before."""
+def layout_options(compact=False, inline_tables=False):
+    """The layout choice as the pipeline wants it: None for the default layout, else a small dict."""
+    return {"compact": True, "inline_tables": bool(inline_tables)} if compact else None
+
+
+def document_fingerprint(text, images=None, layout=None):
+    """Identifies the text, its pictures with their settings, and the layout choice. Equal to
+    text_fingerprint(text) when there are no pictures and the default layout is used, so a PDF made from
+    text alone is recognised exactly as before."""
+    if layout and layout.get("compact"):
+        text = text + "\n\0layout\0" + json.dumps(layout, sort_keys=True)
     if not images:
         return text_fingerprint(text)
     parts = [{"sha": image["sha256"], **{k: v for k, v in sorted(image.items())
@@ -400,10 +409,11 @@ def document_fingerprint(text, images=None):
     return text_fingerprint(text + "\n\0images\0\n" + json.dumps(parts, sort_keys=True))
 
 
-def generate_pdf(workspace, profile_name, text, seed, images=None):
+def generate_pdf(workspace, profile_name, text, seed, images=None, layout=None):
     """Render the REVIEWED text (and its pictures, if any) with render.py. Returns the PDF bytes and facts about it.
 
     `images` is the list of image entries from this module's image functions (settings plus the file bytes).
+    `layout` is None (the default layout, unchanged) or layout_options(...) for the compact layout.
     """
     directory = profile_directory(profile_name)
     problems = check_profile(directory)
@@ -412,9 +422,13 @@ def generate_pdf(workspace, profile_name, text, seed, images=None):
     verdict = check_text(text, profile_name)
     if not verdict["ok"]:
         raise AppError(verdict["errors"][0], step="Checking the text")
-    fingerprint = document_fingerprint(text, images)
+    fingerprint = document_fingerprint(text, images, layout)
     try:
-        if images:
+        if layout and layout.get("compact"):
+            pages, ctx, warnings, normalized = render.render_text(
+                text, directory, seed, images or None, layout="compact",
+                table_style="inline" if layout.get("inline_tables") else "grid")
+        elif images:
             pages, ctx, warnings, normalized = render.render_text(text, directory, seed, images)
         else:
             pages, ctx, warnings, normalized = render.render_text(text, directory, seed)
@@ -432,7 +446,7 @@ def generate_pdf(workspace, profile_name, text, seed, images=None):
     return {"pdf": data, "page_count": count, "seed": seed, "profile": profile_name,
             "text_hash": fingerprint, "warnings": verdict["warnings"] + warnings,
             "characters": sum(len(line["items"]) for page in pages for line in page["lines"]),
-            "images": ctx["images_placed"]}
+            "images": ctx["images_placed"], "layout": "compact" if layout and layout.get("compact") else "standard"}
 
 
 # ---------------------------------------------------------------------------
