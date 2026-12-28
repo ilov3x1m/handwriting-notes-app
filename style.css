@@ -64,6 +64,7 @@ button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"] { min-heig
 .st-key-start [data-testid="stFileUploaderDropzone"]:hover { border-color: #2D72D2; background: rgba(45, 114, 210, .06); }
 
 /* Ink is stored as black on nothing; on a dark window it turns light */
+[class*="st-key-ink_"] { overflow: visible; }
 [class*="st-key-ink_"] img { display: block; max-width: 100%; }
 @media (prefers-color-scheme: dark) { [class*="st-key-ink_"] img { filter: invert(.95); } }
 

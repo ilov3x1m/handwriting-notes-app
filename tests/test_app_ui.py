@@ -8,6 +8,7 @@ through the real `amaya` profile and is skipped if either is missing.
 """
 
 import hashlib
+import io
 import os
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from unittest import mock
 
 import pymupdf
 import streamlit as st
+from PIL import Image
 from streamlit.testing.v1 import AppTest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -139,6 +141,13 @@ class TestStartupAndProfiles(AppCase):
         st.cache_data.clear()
         self.assertEqual(len(at.image), 0)
         self.assertEqual(len(at.file_uploader), 1)
+
+    def test_the_place_of_a_handwriting_sample_is_known_before_its_picture_arrives(self):
+        # Without it the buttons below jump down when the picture loads, and a press at that moment is lost
+        sample = core.handwriting_sample("sam", "New notes")
+        picture = Image.open(io.BytesIO(sample["png"]))
+        shown = picture.height * sample["width"] / picture.width
+        self.assertTrue(shown <= sample["height"] < shown + 1)
 
     def test_amaya_is_preferred_when_present(self):
         fx.make_profile(self.glyphs, "amaya")

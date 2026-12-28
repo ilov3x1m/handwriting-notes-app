@@ -18,6 +18,7 @@ import collections
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -294,16 +295,17 @@ def glyph_preview_png(name):
 
 
 def handwriting_sample(name, text):
-    """A few words in a profile's handwriting, as a PNG with black ink on nothing. Returns {"png", "width"}.
+    """A few words in a profile's handwriting, as a PNG with black ink on nothing. Returns {"png", "width", "height"}.
 
-    The width is in screen pixels at the size the words would have on paper.
+    The size is in screen pixels, as large as the words would be on paper.
     """
     pages, ctx, _, _ = render.render_text(text, profile_directory(name), config.APP_DEFAULT_SEED)
     words = render.compose_page(pages[0], ctx)
     words = words.crop(words.getchannel("A").getbbox())
     buffer = io.BytesIO()
     words.save(buffer, "PNG")
-    return {"png": buffer.getvalue(), "width": round(words.width / config.EXTRACT_DPI * 96)}
+    width = round(words.width / config.EXTRACT_DPI * 96)
+    return {"png": buffer.getvalue(), "width": width, "height": math.ceil(words.height * width / words.width)}
 
 
 # ---------------------------------------------------------------------------

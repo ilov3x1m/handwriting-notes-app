@@ -74,7 +74,8 @@ def show_sample(name, text):
     """Draw a few words in this handwriting. The ink follows the light or dark theme (see style.css)."""
     sample = cached_sample(name, text, core.profile_signature())
     if sample:
-        with st.container(key=f"ink_{name}"):
+        # The height keeps its place free: a picture that arrives late would push the buttons away from under a press
+        with st.container(key=f"ink_{name}", height=sample["height"], border=False):
             st.image(sample["png"], width=sample["width"], alt=f"{text} (in the handwriting {name})")
 
 
