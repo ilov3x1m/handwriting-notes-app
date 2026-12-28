@@ -184,7 +184,7 @@ def draw_header_and_footer(pdf, page, page_count):
     pdf.drawString(
         config.MARGIN_LEFT,
         config.FOOTER_Y,
-        f"{config.DEVICE_PROFILE['name']} handwriting template - page {page['page']} of {page_count}",
+        f"Handwriting template - page {page['page']} of {page_count}",
     )
 
 
@@ -218,7 +218,7 @@ def draw_sentence_area(pdf, area):
 
 def write_pdf(layout, path):
     pdf = canvas.Canvas(str(path), pagesize=(config.PAGE_WIDTH, config.PAGE_HEIGHT))
-    pdf.setTitle(f"Handwriting template - {config.DEVICE_PROFILE['name']}")
+    pdf.setTitle("Handwriting template")
     for page in layout["pages"]:
         draw_header_and_footer(pdf, page, len(layout["pages"]))
         draw_character_boxes(pdf, [b for b in layout["boxes"] if b["page"] == page["page"]])

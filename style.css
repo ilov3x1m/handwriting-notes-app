@@ -123,7 +123,18 @@ button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"] { min-heig
 }
 @media (max-width: 640px) {
   [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] { height: auto; }
+  /* on the handwriting screen each pane is as tall as what is in it, so the steps follow directly under the list */
+  :is(.st-key-handwriting_list, .st-key-handwriting_new),
+  [data-testid="stColumn"]:has(:is(.st-key-handwriting_list, .st-key-handwriting_new)),
+  [data-testid="stColumn"]:has(.st-key-handwriting_list, .st-key-handwriting_new) > [data-testid="stVerticalBlock"],
+  [data-testid="stLayoutWrapper"]:has(> :is(.st-key-handwriting_list, .st-key-handwriting_new)) { height: auto; }
   .st-key-notes_text { min-height: 320px; }
   .st-key-pages, .st-key-handwriting_new { border-left: 0; border-top: 1px solid var(--line); }
   .st-key-handwriting_list { padding: 24px; }
 }
+
+/* Safari on iPhone and iPad zooms into any box whose text is smaller than this, and stays zoomed in. */
+@media (pointer: coarse) { input, textarea { font-size: 16px !important; } }
+
+/* The browser version keeps the notes screen alive here while the handwriting screen is showing (app.py, main). */
+.st-key-out_of_sight { display: none; }

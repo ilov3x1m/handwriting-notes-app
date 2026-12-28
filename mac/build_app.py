@@ -4,7 +4,7 @@
     ~/venvs/handwriting/bin/python mac/build_app.py --install    # ...and put it in /Applications
 
 Run it with the project's own Python environment: that Python and its packages are what gets copied into the app.
-Needs Xcode's command-line tools (swiftc, codesign). Apple silicon only.
+Needs Xcode's command-line tools (swiftc, codesign). The app is for the kind of Mac it is built on: Apple silicon or Intel.
 
 --install also copies the handwriting profiles in glyphs/ and samples/ into the app's data folder
 (~/Library/Application Support/Handwritten Notes). Files that are already there are never changed.
@@ -12,6 +12,7 @@ Needs Xcode's command-line tools (swiftc, codesign). Apple silicon only.
 
 import argparse
 import os
+import platform
 import plistlib
 import shutil
 import subprocess
@@ -19,16 +20,18 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-NAME, BUNDLE_ID, VERSION = "Handwritten Notes", "app.handwritten-notes", "1.0"
 PROJECT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT / "desktop"))
+from program_files import PROGRAM_FILES, VERSION  # noqa: E402
+
+NAME, BUNDLE_ID = "Handwritten Notes", "app.handwritten-notes"
+CHIP = platform.machine()                                # arm64 (Apple silicon) or x86_64 (Intel)
 BUILD = PROJECT / "build"
 APP = BUILD / f"{NAME}.app"
 DATA = Path.home() / "Library/Application Support" / NAME
 MINIMUM_MACOS = "14.0"
 
-SOURCES = ["app.py", "app_core.py", "blocks.py", "config.py", "contact_sheet.py", "extract.py", "images.py", "live_text.js", "render.py", "slides.py",
-           "slides_pdf.py", "spacing.py", "spacing_preview.py", "style.css", "template.py", "template.pdf", "template_layout.json",
-           "templates/v1", "templates/v2", "icon.png", ".streamlit/config.toml", "LICENSE", "mac/server.py"]
+SOURCES = [*PROGRAM_FILES, "mac/server.py"]
 
 PYTHON = f"python{sys.version_info.major}.{sys.version_info.minor}"
 FRAMEWORK = Path(sys.base_prefix)                       # the python.org Python this environment was made from
@@ -62,9 +65,9 @@ def linked_libraries(path):
 
 
 def make_relocatable(path, python):
-    """Keep only the Apple silicon half, and look for Python's own libraries inside the app instead of /Library."""
+    """Keep only the half for this kind of Mac, and look for Python's own libraries inside the app instead of /Library."""
     if "Non-fat" not in run("lipo", "-info", path):
-        run("lipo", path, "-thin", "arm64", "-output", path)
+        run("lipo", path, "-thin", CHIP, "-output", path)
     changes = []
     for library in linked_libraries(path):
         if library.startswith(str(FRAMEWORK)):
@@ -105,10 +108,19 @@ def check_self_contained(python):
     def outside(path):
         return [f"{path.name} -> {lib}" for lib in linked_libraries(path)
                 if lib.startswith("/") and not lib.startswith(("/usr/lib/", "/System/")) and Path(lib).name != path.name]
+    def too_new(path):
+        found = [line.split()[1] for line in run("otool", "-l", path).splitlines() if line.strip().startswith("minos")]
+        return [f"{path.name} needs macOS {v}" for v in found if tuple(map(int, v.split("."))) > tuple(map(int, MINIMUM_MACOS.split(".")))]
+    programs = [p for p in python.rglob("*") if is_program(p)]
     with ThreadPoolExecutor(6) as pool:
-        problems = sum(pool.map(outside, [p for p in python.rglob("*") if is_program(p)]), [])
+        problems = sum(pool.map(outside, programs), [])
+        newer = sum(pool.map(too_new, programs), [])
     if problems:
         sys.exit("These libraries would be missing on another Mac:\n" + "\n".join(problems[:20]))
+    if newer:
+        print(f"Warning: parts of this build do not run on macOS {MINIMUM_MACOS}. Build on an older macOS to share it:\n" + "\n".join(newer[:20]))
+        if "--share" in sys.argv:
+            sys.exit(1)
 
 
 def build():
@@ -133,7 +145,7 @@ def build():
 
     print("Building the window...")
     run(sys.executable, "-B", PROJECT / "mac/make_icon.py", resources / "AppIcon.icns")
-    run("swiftc", "-O", "-target", f"arm64-apple-macos{MINIMUM_MACOS}", PROJECT / "mac/HandwrittenNotes.swift", "-o", contents / "MacOS" / NAME)
+    run("swiftc", "-O", "-target", f"{CHIP}-apple-macos{MINIMUM_MACOS}", PROJECT / "mac/HandwrittenNotes.swift", "-o", contents / "MacOS" / NAME)
     with open(contents / "Info.plist", "wb") as f:
         plistlib.dump({
             "CFBundleName": NAME, "CFBundleDisplayName": NAME, "CFBundleExecutable": NAME, "CFBundleIdentifier": BUNDLE_ID,
@@ -168,6 +180,7 @@ def install():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build the Mac app.")
+    parser.add_argument("--share", action="store_true", help="for other people's Macs: stop if a part needs a newer macOS")
     parser.add_argument("--install", action="store_true", help="also put it in /Applications and copy your profiles")
     options = parser.parse_args()
     os.chdir(PROJECT)

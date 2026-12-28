@@ -129,6 +129,16 @@ class TestProfiles(Sandbox):
                 core.validate_new_profile_name(attempt)
         self.assertEqual(core.validate_new_profile_name("sam2"), "sam2")
 
+    def test_names_that_windows_cannot_store_are_refused_everywhere(self):
+        for name in ("con", "NUL", "Aux", "com1", "LPT9"):
+            with self.assertRaisesRegex(core.ProfileNameError, "Windows"):
+                core.validate_new_profile_name(name)
+        self.assertEqual(core.validate_new_profile_name("connie"), "connie")
+
+    def test_windows_folders_are_removed_from_messages(self):
+        message = core.scrub_paths(r"Could not open C:\Users\Sam\Handwriting\upload.pdf, try again")
+        self.assertEqual(message, "Could not open upload.pdf, try again")
+
     def test_invalid_names_are_rejected(self):
         for bad in ("", "   ", "has space", "../escape", "a/b", ".hidden", "-lead", "x" * 33, "café"):
             with self.assertRaises(core.ProfileNameError, msg=repr(bad)):

@@ -42,6 +42,7 @@ from extract import ExtractError
 
 REQUIRED_CHARS = string.ascii_uppercase + string.ascii_lowercase + string.digits
 NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+WINDOWS_DEVICES = re.compile(r"con|prn|aux|nul|(com|lpt)[0-9]", re.IGNORECASE)   # Windows cannot make folders with these names
 ATTENTION_WORDS = ("picture", "image", "chart", "smartart", "diagram", "no text", "no selectable text",
                    "unreadable", "not extracted", "without reliably", "hidden")
 
@@ -75,7 +76,9 @@ def scrub_paths(message):
     # The data folder is listed because its path can contain spaces, which the general pattern below cannot follow.
     folders = {str(config.BASE_DIR), str(data_root()), str(workspace_root()), tempfile.gettempdir()}
     for prefix in sorted(folders, key=len, reverse=True):
-        text = text.replace(prefix.rstrip("/") + "/", "")
+        for separator in {os.sep, "/"}:                  # Windows accepts, and some libraries report, both
+            text = text.replace(prefix.rstrip("/\\") + separator, "")
+    text = re.sub(r"(?<!\w)[A-Za-z]:\\(?:[^\s'\"():,\\]+\\)+([^\s'\"():,\\]+)", r"\1", text)      # C:\folder\file on Windows
     return re.sub(r"(?<![\w.])/(?:[^\s'\"():,]+/)+([^\s'\"():,]+)", r"\1", text)
 
 
@@ -97,17 +100,17 @@ def technical_details(error):
 # ---------------------------------------------------------------------------
 
 def data_root():
-    """Folder that holds the person's own files: the Mac app's data folder, or the project folder."""
+    """Folder that holds the person's own files: the installed app's data folder, or the project folder."""
     return Path(config.DATA_DIR or config.BASE_DIR)
 
 
 def preferences_path():
-    """Where the Mac app remembers small choices. None when running from source, which keeps nothing."""
+    """Where the installed app remembers small choices. None when running from source, which keeps nothing."""
     return Path(config.DATA_DIR) / "preferences.json" if config.DATA_DIR else None
 
 
 def default_profile(ready):
-    """The profile to start with: the one used last (Mac app), else "amaya", else the first one."""
+    """The profile to start with: the one used last (installed app), else "amaya", else the first one."""
     path, last = preferences_path(), None
     if path:
         try:
@@ -251,6 +254,8 @@ def validate_new_profile_name(name):
         raise ProfileNameError(
             f"Use only letters, digits, '-' and '_' (up to {config.APP_PROFILE_NAME_MAX} characters), "
             "starting with a letter or digit.", step=1)
+    if WINDOWS_DEVICES.fullmatch(name):
+        raise ProfileNameError(f"Windows does not allow the name '{name}'. Choose a different one.", step=1)
     root = Path(config.GLYPHS_DIR)
     existing = [d.name for d in root.iterdir() if d.is_dir()] if root.is_dir() else []
     clash = next((e for e in existing if e.casefold() == name.casefold()), None)
@@ -741,7 +746,7 @@ def create_profile(name, pdf_bytes, workspace, progress=None):
         names = ", ".join(f"{m['char']} (box {m['sample']})" for m in metadata["missing"][:12])
         more = "" if len(metadata["missing"]) <= 12 else f" and {len(metadata['missing']) - 12} more"
         raise fail(3, f"{len(metadata['missing'])} writing boxes are empty: {names}{more}. "
-                      "Fill in every box, export the PDF again and upload it.")
+                      "Fill in every box with a dark pen, export the PDF again and upload it.")
 
     start(4)
     try:

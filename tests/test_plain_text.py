@@ -189,7 +189,7 @@ class TestDataFolder(unittest.TestCase):
             run = subprocess.run([sys.executable, "-c", code], cwd=PROJECT, env={**os.environ, "HANDWRITING_DATA_DIR": folder},
                                  capture_output=True, text=True, check=True)
         glyphs, output, template = json.loads(run.stdout)
-        self.assertEqual((glyphs, output), (f"{folder}/glyphs", f"{folder}/output"))
+        self.assertEqual((glyphs, output), (os.path.join(folder, "glyphs"), os.path.join(folder, "output")))
         self.assertEqual(template, str(PROJECT / "template.pdf"))
 
     def test_last_profile_is_remembered_only_with_a_data_folder(self):

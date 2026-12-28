@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Handwritten Notes</title>
+  <meta name="description" content="Turns slides, PDFs and typed text into notes in your own handwriting.">
+  <link rel="icon" href="./icon.png">
+  <link rel="stylesheet" href="STLITE/stlite.css">
+  <style>
+    #loading { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; gap: 8px; padding: 24px;
+               font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; background: #fff; color: #1c2127; z-index: 10; }
+    #loading p { margin: 0; max-width: 38ch; }
+    #loading .more { color: #5f6b7c; font-size: 13px; }
+    @media (prefers-color-scheme: dark) { #loading { background: #1c2127; color: #f6f7f9; } #loading .more { color: #abb3bf; } }
+  </style>
+</head>
+<body>
+  <div id="loading" role="status">
+    <p><strong>Getting Handwritten Notes ready...</strong></p>
+    <p class="more">The first visit takes up to a minute. Your files and handwriting stay on this device.</p>
+  </div>
+  <div id="root"></div>
+  <script type="module">
+    import { mount } from "STLITE/stlite.js";
+
+    // Python runs in a worker. New browsers offer it a way to pause WebAssembly (JSPI) that makes Pyodide 0.29 stop with a
+    // "SuspendError" in Safari 27, now and then. Python works without it, as it does in older browsers, so it is hidden.
+    const RealWorker = window.Worker;
+    window.Worker = class extends RealWorker {
+      constructor(url, options) {
+        const hide = "delete WebAssembly.Suspending; delete WebAssembly.promising;", address = JSON.stringify(String(url));
+        const code = options?.type === "module"
+          ? `import ${JSON.stringify("data:text/javascript," + encodeURIComponent(hide))}; import ${address};`
+          : `${hide} importScripts(${address});`;
+        super(URL.createObjectURL(new Blob([code], { type: "text/javascript" })), options);
+      }
+    };
+
+    // Downloads on iPhone and iPad: Safari shows a PDF instead of saving it, in place of the app, and the notes would be
+    // gone. A file of no particular type is saved. It is also kept for a minute, because stlite throws it away at once.
+    const makeAddress = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = file => makeAddress(file instanceof Blob && file.type === "application/pdf"
+      ? new Blob([file], { type: "application/octet-stream" }) : file);
+    const forget = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = url => setTimeout(() => forget(url), 60_000);
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download && this.href.startsWith("blob:")) this.removeAttribute("target");
+      return click.call(this);
+    };
+
+    const loading = document.getElementById("loading");
+    mount(OPTIONS, document.getElementById("root"));
+
+    setTimeout(() => {
+      const more = loading.querySelector(".more");
+      more.textContent = "This is taking longer than usual. If nothing happens in another minute, reload this page.";
+    }, 60_000);
+
+    // The app has drawn its bar: take the waiting text away. An error must be readable too.
+    const waiting = setInterval(() => {
+      if (!document.querySelector(".st-key-bar, [data-testid=stException], [data-testid=stAlert]")) return;
+      clearInterval(waiting);
+      loading.remove();
+    }, 200);
+  </script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# The same line endings on every system: the tests compare files byte by byte.
+* text=auto eol=lf
+*.pdf binary
+*.png binary

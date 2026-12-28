@@ -1,0 +1,243 @@
+# Builds and tests the app for every system, for free, on GitHub's own computers.
+#   every push:       unit tests, the four downloads, and a new user's whole visit to each of them and to the browser version
+#   a tag like v1.1:  the same, and if everything passed the downloads are published as a release
+#   main:             the browser version is put online (GitHub Pages)
+name: Build and test
+
+on:
+  push:
+    branches: [main, "feature/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  PYTHON: "3.14.2"
+  PYTHONUTF8: "1"
+
+jobs:
+  unit-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, macos-15-intel, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "${{ env.PYTHON }}", cache: pip, cache-dependency-path: desktop/versions.txt }
+      - run: python -m pip install -r requirements.txt -c desktop/versions.txt
+      - run: python -m unittest discover -s tests
+
+  build-windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "${{ env.PYTHON }}" }
+      - run: python -m pip install pillow
+      - run: python desktop/build.py
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $version = python -c "import sys; sys.path.insert(0, 'desktop'); from program_files import VERSION; print(VERSION)"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$version" desktop\installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with: { name: windows, path: build/Handwritten-Notes-Windows.exe, if-no-files-found: error, compression-level: 0 }
+
+  build-mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: mac-apple-silicon, file: Handwritten-Notes-Mac-Apple-silicon.zip }
+          - { os: macos-15-intel, name: mac-intel, file: Handwritten-Notes-Mac-Intel.zip }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get Python from python.org (the app carries a copy of it)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/python.pkg" "https://www.python.org/ftp/python/$PYTHON/python-$PYTHON-macos11.pkg"
+          pkgutil --check-signature "$RUNNER_TEMP/python.pkg" | grep "Python Software Foundation"
+          sudo installer -pkg "$RUNNER_TEMP/python.pkg" -target /
+          /Library/Frameworks/Python.framework/Versions/3.14/bin/python3.14 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install -r requirements.txt -c desktop/versions.txt
+      - run: $RUNNER_TEMP/env/bin/python mac/build_app.py --share
+      - run: ditto -c -k --keepParent "build/Handwritten Notes.app" "build/${{ matrix.file }}"
+      - uses: actions/upload-artifact@v7
+        with: { name: "${{ matrix.name }}", path: "build/${{ matrix.file }}", if-no-files-found: error, compression-level: 0 }
+
+  build-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "${{ env.PYTHON }}" }
+      - run: python desktop/build.py
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+      - run: mv build/handwritten-notes.tar.gz build/Handwritten-Notes-Linux.tar.gz
+      - uses: actions/upload-artifact@v7
+        with: { name: linux, path: build/Handwritten-Notes-Linux.tar.gz, if-no-files-found: error, compression-level: 0 }
+
+  # Each download is tried on a fresh computer that has never seen the project's Python.
+  try-windows:
+    needs: build-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: windows, path: download }
+      - name: Install it like a person would, without questions
+        shell: pwsh
+        run: |
+          $p = Start-Process download\Handwritten-Notes-Windows.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "The installer stopped with $($p.ExitCode)" }
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\Handwritten Notes"
+      - uses: actions/setup-python@v7
+        with: { python-version: "${{ env.PYTHON }}", architecture: x64 }
+      - run: python -m pip install -r requirements.txt -c desktop/versions.txt playwright psutil
+      - name: Use it like a new user, in Edge
+        shell: pwsh
+        run: python tests/whole_app/installed.py --channel msedge --pictures pictures -- explorer.exe "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Handwritten Notes.lnk"
+      - name: Remove it; the handwriting has to stay
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Handwritten Notes"
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep 5
+          if (Test-Path "$app\python\pythonw.exe") { throw "The app is still there" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Handwritten Notes\glyphs\friend\glyph_metadata.json")) { throw "The handwriting is gone" }
+      - if: always()
+        shell: pwsh
+        run: Get-Content "$env:LOCALAPPDATA\Handwritten Notes\log.txt" -Tail 40 -ErrorAction SilentlyContinue
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "pictures-${{ matrix.os }}", path: pictures }
+
+  try-mac:
+    needs: build-mac
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: mac-apple-silicon }
+          - { os: macos-26, name: mac-apple-silicon }
+          - { os: macos-15-intel, name: mac-intel }
+          - { os: macos-26-intel, name: mac-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: "${{ matrix.name }}", path: download }
+      - run: |
+          ditto -x -k download/*.zip /Applications
+          codesign --verify --strict "/Applications/Handwritten Notes.app"
+      - uses: actions/setup-python@v7
+        with: { python-version: "${{ env.PYTHON }}" }
+      - run: python -m pip install -r requirements.txt -c desktop/versions.txt playwright psutil && python -m playwright install webkit
+      - run: python tests/whole_app/installed.py --browser webkit --pictures pictures -- open "/Applications/Handwritten Notes.app"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "pictures-${{ matrix.os }}", path: pictures }
+
+  try-linux:
+    needs: build-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: linux, path: download }
+      - run: |
+          tar -xzf download/*.tar.gz -C "$HOME"
+          "$HOME/handwritten-notes/add-to-menu.sh"
+          sudo apt-get update -q && sudo apt-get install -yq xvfb desktop-file-utils
+          desktop-file-validate "$HOME/.local/share/applications/handwritten-notes.desktop"
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.14" }
+      - run: python -m pip install -r requirements.txt -c desktop/versions.txt playwright psutil
+      - run: xvfb-run -a -s "-screen 0 1440x960x24" python tests/whole_app/installed.py --channel chrome --pictures pictures -- "$HOME/handwritten-notes/handwritten-notes.sh"
+      - if: always()
+        run: tail -40 ~/.local/share/handwritten-notes/log.txt || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "pictures-${{ matrix.os }}", path: pictures }
+
+  try-browser-version:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: chrome, options: "--browser chromium" }
+          - { name: firefox, options: "--browser firefox" }
+          - { name: safari, options: "--browser webkit" }
+          - { name: ipad, options: "--browser webkit --device 'iPad Pro 11'" }
+          - { name: android-tablet, options: "--browser chromium --device 'Galaxy Tab S9'" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "${{ env.PYTHON }}", cache: pip, cache-dependency-path: desktop/versions.txt }
+      - run: python -m pip install -r requirements.txt -c desktop/versions.txt playwright && python -m playwright install --with-deps chromium firefox webkit
+      - run: python web/build_web.py
+      - run: |
+          python -m http.server 8000 --bind 127.0.0.1 --directory site > /dev/null 2>&1 &
+          sleep 1
+          python tests/whole_app/new_user.py http://localhost:8000/ --slow --pictures pictures ${{ matrix.options }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "pictures-web-${{ matrix.name }}", path: pictures }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [unit-tests, try-windows, try-mac, try-linux, try-browser-version]
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: "{windows,mac-*,linux}", path: download, merge-multiple: true }
+      - run: |
+          cd download && sha256sum Handwritten-Notes-* | tee checksums.txt && cd ..
+          gh release create "$GITHUB_REF_NAME" download/* --title "Handwritten Notes ${GITHUB_REF_NAME#v}" --notes-file desktop/release_notes.md
+        env: { GH_TOKEN: "${{ github.token }}" }
+
+  put-browser-version-online:
+    if: github.ref == 'refs/heads/main'
+    needs: [unit-tests, try-browser-version]
+    runs-on: ubuntu-24.04
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "${{ env.PYTHON }}" }
+      - run: python web/build_web.py
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: site }
+      - id: deploy
+        uses: actions/deploy-pages@v5

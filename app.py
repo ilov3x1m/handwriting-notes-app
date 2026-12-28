@@ -12,6 +12,8 @@ pages follow the text while it is being typed.
 
 import hashlib
 import html
+import inspect
+import sys
 from pathlib import Path
 
 import streamlit as st
@@ -38,7 +40,10 @@ QUESTIONS = {
 
 # Streamlit forgets the value of any widget that is not drawn during a run, for example the editor while the
 # OTHER screen is showing. Every widget whose value must survive that is created with **KEPT.
-KEPT = {"persist_state": "session"}
+# The browser version runs on an older Streamlit without that option: there the notes screen is still drawn, out of
+# sight, while the handwriting screen is showing (see main).
+CAN_KEEP = "persist_state" in inspect.signature(st.text_area).parameters
+KEPT = {"persist_state": "session"} if CAN_KEEP else {}
 
 
 # ---------------------------------------------------------------------------
@@ -387,7 +392,8 @@ def page_view(download, profile, text, verdict):
         status.caption(count_of(result["page_count"], "page") + pictures)
         with download:
             st.download_button("Download PDF", icon=":material/download:", data=result["pdf"], type="primary", key="download",
-                               file_name=core.download_name(state["extraction"]["display_name"]), mime="application/pdf")
+                               file_name=core.download_name(state["extraction"]["display_name"]), mime="application/pdf",
+                               on_click="ignore")            # saving a file changes nothing on the screen, so nothing is drawn again
         # live_text.js holds a click on Download until these are the words in the editor.
         st.html(f'<div class="written-text" hidden>{html.escape(text)}</div>')
     else:
@@ -637,6 +643,9 @@ def list_handwriting():
             if profile.ready:
                 st.button("Use", key=f"use_{profile.name}", on_click=use_profile, args=(profile.name,),
                           help=f"Write notes in the handwriting {profile.name}")
+    if sys.platform == "emscripten":                         # the browser version (web/): the browser may forget its data
+        st.caption("Your handwriting is kept in this browser only, on this device. Keep your filled-in template too: if the "
+                   "browser's data is ever cleared, you can add it again.")
 
 
 def step_progress(container):
@@ -727,14 +736,17 @@ def add_handwriting():
         show_created(st.session_state["created"])
         return
     st.markdown("##### 1. Get the template")
-    st.write("Copy it to your reMarkable 2, with the reMarkable app or USB.")
+    st.write("Open it on anything that lets you write on a PDF with a pen: an iPad, an Android tablet, a touchscreen "
+             "laptop or a reMarkable. You do not need a special tablet.")
     st.download_button("Download template", icon=":material/download:", data=core.template_pdf_bytes(),
-                       file_name="handwriting_template.pdf", mime="application/pdf")
+                       file_name="handwriting_template.pdf", mime="application/pdf", on_click="ignore")
     st.markdown("##### 2. Fill in every box")
     st.markdown("- Pages 1 and 2: write each letter **three times**, one per box, resting on the light line.\n"
                 "- Page 3: write the digits, then the sentence **in your normal handwriting**.\n"
-                "- Page 4: write each symbol three times, where it normally sits (commas low, quotes high).")
-    st.write("Then export it as a PDF. Keep all 4 pages and their size.")
+                "- Page 4: write each symbol three times, where it normally sits (commas low, quotes high).\n"
+                "- Use a **dark pen**, not a highlighter or a pencil effect.")
+    st.write("Then save or export it as a **PDF** at its **original size**, with all 4 pages. "
+             "Do not crop it, take a photo of it, or print and scan it.")
     st.markdown("##### 3. Add it here")
     chosen = choose_template()
     name = choose_name()
@@ -765,7 +777,12 @@ def main():
     page = bar.radio("Screen", [PAGE_NOTES, PAGE_PROFILE], key="page", horizontal=True, label_visibility="collapsed")
     if page == PAGE_NOTES:
         page_notes(bar)
+        if not CAN_KEEP and "profile_name" in st.session_state:
+            st.session_state["profile_name"] = st.session_state["profile_name"]      # given back, so it is not forgotten
     else:
+        if not CAN_KEEP:
+            with st.container(key="out_of_sight"):
+                page_notes(st.container())
         page_profile()
 
 

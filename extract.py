@@ -23,7 +23,7 @@ import re
 import sys
 
 import pymupdf
-from PIL import Image
+from PIL import Image, ImageChops
 
 import config
 
@@ -94,7 +94,8 @@ def open_pdf(path):
     if not os.path.isfile(path):
         raise ExtractError(f"PDF not found: {path}")
     try:
-        return pymupdf.open(path)
+        with open(path, "rb") as f:                      # read whole: Windows cannot delete a file that is still open
+            return pymupdf.open(stream=f.read(), filetype="pdf")
     except Exception as error:  # PyMuPDF raises several different types here
         raise ExtractError(f"Could not open {path} as a PDF: {error}")
 
@@ -132,7 +133,7 @@ def trim_oversized_page(page, info, layout):
         return None                                       # the template area is not inside the page bounds
     page.set_cropbox(pymupdf.Rect(0, box.y1 - height, width, box.y1))   # y measured down from the top of the bounds
     scale = 2
-    reference = reference_render(layout, info["page"], scale) < 250      # where the template prints lines
+    reference = printed_lines(layout, info, scale)
     found = gray_array(page, scale, numpy)
     rows, cols = min(found.shape[0], reference.shape[0]), min(found.shape[1], reference.shape[1])
     if abs(found.shape[0] - reference.shape[0]) > 1 or abs(found.shape[1] - reference.shape[1]) > 1:
@@ -142,11 +143,83 @@ def trim_oversized_page(page, info, layout):
     return score if score >= config.PAGE_ALIGN_MIN_SCORE else None
 
 
+def printed_lines(layout, info, scale):
+    """Where the blank template prints lines and labels, as a True/False array.
+
+    The footer is left out: its wording has changed, and templates downloaded before that must still line up.
+    """
+    lines = reference_render(layout, info["page"], scale) < 250
+    lines[round((info["height"] - config.MARGIN_BOTTOM) * scale):] = False
+    return lines
+
+
+def content_box(dark, scale):
+    """(x0, y0, x1, y1) in points around everything that is not blank, or None."""
+    rows, columns = dark.any(axis=1).nonzero()[0], dark.any(axis=0).nonzero()[0]
+    if not len(rows):
+        return None
+    return columns[0] / scale, rows[0] / scale, (columns[-1] + 1) / scale, (rows[-1] + 1) / scale
+
+
+def template_places(page, info, layout, scale, numpy):
+    """Rectangles on a page of another size where the whole template may be: first the places apps use when
+    they fit a page onto other paper (as large as possible, centred or in a corner), then where the ink is."""
+    width, height = page.rect.width, page.rect.height
+    size = min(width / info["width"], height / info["height"])
+    spare_x, spare_y = width - info["width"] * size, height - info["height"] * size
+    places = {(round(x, 2), round(y, 2), size) for x in (0, spare_x / 2, spare_x) for y in (0, spare_y / 2, spare_y)}
+    found = content_box(gray_array(page, scale, numpy) < 250, scale)
+    blank = content_box(reference_render(layout, info["page"], scale) < 250, scale)
+    if found and blank:
+        size = (found[2] - found[0]) / (blank[2] - blank[0])
+        places.add((found[0] - blank[0] * size, found[1] - blank[1] * size, size))
+    return [(pymupdf.Rect(x, y, x + info["width"] * s, y + info["height"] * s), s) for x, y, s in places]
+
+
+def refit_scaled_page(document, original, info, layout):
+    """Bring a page that an app made larger or smaller back to the template's size, or return False.
+
+    Some apps export every page as Letter or A4. As with an expanded page, a place is only accepted if the
+    printed boxes of the blank template really are there. A page at the template's own scale is left to
+    trim_oversized_page. `original` is the PDF as it came in; only the document in memory is changed.
+    """
+    import numpy
+    number, scale = info["page"] - 1, 2
+    source = pymupdf.open(stream=original, filetype="pdf")
+    source.bake()                                        # pen strokes saved as annotations become part of the page
+    wanted = printed_lines(layout, info, scale)
+    best_score, best_page = 0, None
+    for place, size in template_places(source[number], info, layout, scale, numpy):
+        if abs(size - 1) < 0.01 or size <= 0:
+            continue
+        trial = pymupdf.open()
+        page = trial.new_page(width=info["width"], height=info["height"])
+        seen = place & source[number].rect               # the place may reach past the edge of the page
+        target = pymupdf.Rect(*((edge - start) / size for edge, start in zip(seen, (place.x0, place.y0) * 2)))
+        page.show_pdf_page(target, source, number, clip=seen, keep_proportion=False)
+        dark = gray_array(page, scale, numpy) < 250
+        near = dark.copy()                               # one pixel of play: scaling moves thin lines a little
+        near[1:] |= dark[:-1]
+        near[:-1] |= dark[1:]
+        near[:, 1:] |= near[:, :-1].copy()
+        near[:, :-1] |= near[:, 1:].copy()
+        rows, columns = min(near.shape[0], wanted.shape[0]), min(near.shape[1], wanted.shape[1])
+        score = float(near[:rows, :columns][wanted[:rows, :columns]].mean())
+        if score > best_score:
+            best_score, best_page = score, trial
+    if best_score < config.PAGE_ALIGN_MIN_SCORE:
+        return False
+    document.delete_page(number)
+    document.insert_pdf(best_page, start_at=number)
+    return True
+
+
 def validate_pdf(document, layout):
     """Check the PDF has the pages and page sizes the layout was made for.
 
-    A page that is larger than the template only because of expanded bounds is trimmed back in memory
-    when its printed template provably lines up. Returns a list of plain-language notes about that.
+    A page that is larger than the template only because of expanded bounds is trimmed back in memory, and a
+    page that an app scaled to another paper size is scaled back, when the printed template provably lines up.
+    Returns a list of plain-language notes about that.
     """
     expected_pages = len(layout["pages"])
     if document.page_count != expected_pages:
@@ -154,7 +227,7 @@ def validate_pdf(document, layout):
             f"PDF has {document.page_count} pages but this template version "
             f"(V{layout['meta'].get('template_version', 1)}) expects {expected_pages}"
         )
-    notes = []
+    notes, original = [], document.tobytes()
     for info in layout["pages"]:
         page = document[info["page"] - 1]
         if page.rotation != 0:
@@ -164,18 +237,25 @@ def validate_pdf(document, layout):
         if abs(width - info["width"]) <= tolerance and abs(height - info["height"]) <= tolerance:
             continue
         size = f"Page {info['page']} is {width:.1f} x {height:.1f} pt but the template page is {info['width']:g} x {info['height']:g} pt."
-        if width < info["width"] - tolerance or height < info["height"] - tolerance:
+        smaller = width < info["width"] - tolerance or height < info["height"] - tolerance
+        if not smaller and trim_oversized_page(page, info, layout) is not None:
+            notes.append(f"Page {info['page']} was {width:.1f} x {height:.1f} pt (probably a mark outside the page). "
+                         f"It was trimmed back to the template area of {info['width']:g} x {info['height']:g} pt, "
+                         "and the printed boxes lined up. Your original file was not changed.")
+            continue
+        if refit_scaled_page(document, original, info, layout):
+            notes.append(f"Page {info['page']} was {width:.1f} x {height:.1f} pt, so your app changed its size. "
+                         f"It was scaled back to {info['width']:g} x {info['height']:g} pt, and the printed boxes lined up. "
+                         "Your original file was not changed.")
+            continue
+        if smaller:
             raise ExtractError(size + " It is smaller than the template, so the crop boxes would not line up. "
                                "Upload the PDF exported from the downloaded template at its original size.")
-        if trim_oversized_page(page, info, layout) is None:
-            raise ExtractError(
-                size + " It is larger than the template, probably because something was written outside the page, "
-                "and the printed boxes could not be located inside it, so the crop boxes would not line up. "
-                "Export the PDF again from the reMarkable after removing any marks outside the page, "
-                "and make sure the file was made from the template you downloaded here.")
-        notes.append(f"Page {info['page']} was {width:.1f} x {height:.1f} pt (probably a mark outside the page). "
-                     f"It was trimmed back to the template area of {info['width']:g} x {info['height']:g} pt, "
-                     "and the printed boxes lined up. Your original file was not changed.")
+        raise ExtractError(
+            size + " It is larger than the template, probably because something was written outside the page, "
+            "and the printed boxes could not be located inside it, so the crop boxes would not line up. "
+            "Export the PDF again after removing any marks outside the page, "
+            "and make sure the file was made from the template you downloaded here.")
     return notes
 
 
@@ -207,13 +287,18 @@ def pdf_rect_to_pixel_box(rect, page_height, scale, inset_pt):
 # ---------------------------------------------------------------------------
 
 def render_page(page, scale):
-    """Render a PDF page to a grayscale image at `scale` pixels per point."""
+    """Render a PDF page to a grayscale image at `scale` pixels per point.
+
+    Each pixel takes its darkest colour channel, so blue, red or green ink counts as dark as black ink does.
+    Black, grey and white (the template's own lines) come out exactly as in an ordinary grayscale render.
+    """
     pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale),
-                             colorspace=pymupdf.csGRAY, alpha=False)
+                             colorspace=pymupdf.csRGB, alpha=False)
     expected = (round(page.rect.width * scale), round(page.rect.height * scale))
     if abs(pixmap.width - expected[0]) > 1 or abs(pixmap.height - expected[1]) > 1:
         raise ExtractError(f"Rendered size {pixmap.width}x{pixmap.height} is not the expected {expected}")
-    return Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples)
+    red, green, blue = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples).split()
+    return ImageChops.darker(ImageChops.darker(red, green), blue)
 
 
 def ink_to_alpha(gray):
@@ -369,7 +454,7 @@ def save_results(glyphs, missing, layout, pdf_path, out_dir):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Extract handwriting glyphs from a filled template PDF.")
-    parser.add_argument("pdf", help="filled-in template exported from the reMarkable")
+    parser.add_argument("pdf", help="filled-in template, exported as a PDF")
     parser.add_argument("--user", required=True, help="name for the glyph folder, e.g. amaya")
     parser.add_argument("--layout", default=None, help="layout JSON (default: chosen from the PDF page count)")
     parser.add_argument("--no-contact-sheet", action="store_true", help="skip the preview images")

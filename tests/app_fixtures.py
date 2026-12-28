@@ -102,7 +102,8 @@ def make_completed_template_bytes(skip=lambda box: False, sentence=True, pages=N
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, "blank.pdf")
         template.write_pdf(layout, path)
-        document = pymupdf.open(path)
+        with open(path, "rb") as f:                      # Windows cannot delete the folder while the file is open
+            document = pymupdf.open(stream=f.read(), filetype="pdf")
         height = layout["pages"][0]["height"]
         for box in layout["boxes"]:
             if skip(box):

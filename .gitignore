@@ -26,6 +26,23 @@
 !/style.css
 !/live_text.js
 
+# How the installed apps and the browser version are built
+!/.gitattributes
+!/.github/
+/.github/*
+!/.github/workflows/
+!/desktop/
+/desktop/*
+!/desktop/*.py
+!/desktop/*.txt
+!/desktop/*.iss
+!/desktop/*.sh
+!/desktop/*.md
+!/web/
+/web/*
+!/web/*.py
+!/web/*.html
+
 # Mac app (its source; the built app in build/ stays out)
 !/mac/
 /mac/*
@@ -49,6 +66,9 @@
 !/tests/
 /tests/*
 !/tests/*.py
+!/tests/whole_app/
+/tests/whole_app/*
+!/tests/whole_app/*.py
 !/docs/
 /docs/*
 !/docs/images/

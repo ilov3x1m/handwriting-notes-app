@@ -444,7 +444,8 @@ def page_problem(page, lines, chars, page_number):
 def extract_pdf(path):
     import pymupdf
     try:
-        document = pymupdf.open(path)
+        with open(path, "rb") as f:                      # read whole: Windows cannot delete a file that is still open
+            document = pymupdf.open(stream=f.read(), filetype="pdf")
     except Exception as error:
         raise ExtractError(f"{path} could not be opened as a PDF ({type(error).__name__}: {error}).") from error
     if document.needs_pass:
