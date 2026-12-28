@@ -41,7 +41,7 @@ The idea, the template approach and the decisions about what the app should do a
 | **CSS** | The look of the interface, in light and dark mode |
 | **JavaScript** | A small script that updates the pages as you type |
 
-Main libraries: Streamlit, PyMuPDF, Pillow, NumPy, ReportLab and python-pptx. The project has 613 automated tests, and every change is tried on Windows, macOS, Linux, Chrome, Firefox and Safari's engine.
+Main libraries: Streamlit, PyMuPDF, Pillow, NumPy, ReportLab and python-pptx. The project has 614 automated tests, and every change is tried on Windows, macOS, Linux, Chrome, Firefox and Safari's engine.
 
 ## Features
 
@@ -210,7 +210,7 @@ Quality: pixels are stored losslessly, so graph labels stay as sharp as the orig
 python -m unittest discover -s tests
 ```
 
-The suite has 613 tests. On the author's machine, with private handwriting data and a real slide deck available, all of them run. On a fresh clone of this repository, 594 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a real completed template and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for templates saved by other tablets. `tests/whole_app/` uses the finished app in a real browser, the way a new user would.
+The suite has 614 tests. On the author's machine, with private handwriting data and a real slide deck available, all of them run. On a fresh clone of this repository, 595 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a real completed template and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for templates saved by other tablets. `tests/whole_app/` uses the finished app in a real browser, the way a new user would.
 
 ## Project layout
 

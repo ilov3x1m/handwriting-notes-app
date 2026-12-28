@@ -24,6 +24,7 @@ NAME = "Handwritten Notes"
 HERE = Path(__file__).resolve().parent
 START_SECONDS = 120                                  # the first start on a slow or virus-scanned disk takes a while
 IDLE_SECONDS = 20 * 60
+LOOK_SECONDS = 0.5
 
 
 def data_folder():
@@ -104,11 +105,12 @@ def open_pages():
 
 def wait_until_unused(window=None):
     """Return when `window` has ended, or when no page has been open for a while. True if a page was ever open."""
-    seen, last_used = False, time.time()
-    while time.time() - last_used < IDLE_SECONDS and (window is None or window.poll() is None):
+    seen, unused = False, 0
+    while unused < IDLE_SECONDS and (window is None or window.poll() is None):
+        time.sleep(LOOK_SECONDS)
+        unused += LOOK_SECONDS                       # counted, not read from the clock: that also runs while a laptop sleeps
         if open_pages():
-            seen, last_used = True, time.time()
-        time.sleep(0.5)
+            seen, unused = True, 0
     return seen
 
 

@@ -30,7 +30,7 @@ class TestShowing(unittest.TestCase):
         pages = iter(pages)
         with mock.patch.object(launcher, "start_window", return_value=window), \
              mock.patch.object(launcher, "open_pages", side_effect=lambda: next(pages, 0)), \
-             mock.patch.object(launcher, "IDLE_SECONDS", 0.05), mock.patch.object(launcher.time, "sleep"), \
+             mock.patch.object(launcher, "IDLE_SECONDS", 5), mock.patch.object(launcher.time, "sleep"), \
              mock.patch.object(launcher.webbrowser, "open") as browser:
             launcher.show_until_closed(URL, Path("."))
         return [call.args[0] for call in browser.call_args_list]
@@ -49,6 +49,22 @@ class TestShowing(unittest.TestCase):
 
     def test_a_window_that_was_still_open_takes_over_without_a_second_one(self):
         self.assertEqual(self.show(FakeWindow(0, looks=1), [1, 1]), [])
+
+
+class TestSleepingLaptop(unittest.TestCase):
+    def test_the_app_is_still_there_after_the_laptop_slept(self):
+        """The clock jumps nine hours between two looks; the window is still open, so the app must go on."""
+        clock, pages = [0.0], iter([1, 1, 1, 1])
+
+        def sleep(seconds):
+            clock[0] += seconds + (9 * 3600 if clock[0] == launcher.LOOK_SECONDS else 0)
+
+        window = FakeWindow(0, looks=5)
+        with mock.patch.object(launcher.time, "sleep", sleep), mock.patch.object(launcher.time, "time", lambda: clock[0]), \
+             mock.patch.object(launcher.time, "monotonic", lambda: clock[0]), \
+             mock.patch.object(launcher, "open_pages", side_effect=lambda: next(pages, 0)):
+            self.assertTrue(launcher.wait_until_unused(window))
+        self.assertEqual(window.looks, 0)                    # it returned because the window closed, not because of the clock
 
 
 class TestStarting(unittest.TestCase):
