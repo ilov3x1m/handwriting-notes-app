@@ -23,7 +23,8 @@ from pathlib import Path
 NAME = "Handwritten Notes"
 HERE = Path(__file__).resolve().parent
 START_SECONDS = 120                                  # the first start on a slow or virus-scanned disk takes a while
-IDLE_SECONDS = 20 * 60
+IDLE_SECONDS = 20 * 60                               # an ordinary browser may put a tab to sleep for a while
+CLOSED_SECONDS = 60                                  # the app's own window: with no page, it was closed
 LOOK_SECONDS = 0.5
 
 
@@ -103,10 +104,13 @@ def open_pages():
         return 1
 
 
-def wait_until_unused(window=None):
-    """Return when `window` has ended, or when no page has been open for a while. True if a page was ever open."""
+def wait_until_unused(window=None, patience=None):
+    """Return when `window` has ended, or when no page has been open for a while. True if a page was ever open.
+
+    patience: how many seconds without a page are enough once there has been one (IDLE_SECONDS if not given).
+    """
     seen, unused = False, 0
-    while unused < IDLE_SECONDS and (window is None or window.poll() is None):
+    while unused < (patience if seen and patience else IDLE_SECONDS) and (window is None or window.poll() is None):
         time.sleep(LOOK_SECONDS)
         unused += LOOK_SECONDS                       # counted, not read from the clock: that also runs while a laptop sleeps
         if open_pages():
@@ -117,11 +121,18 @@ def wait_until_unused(window=None):
 def show_until_closed(url, data):
     """Show the app, and return when the person is done with it."""
     window = start_window(url, data)
-    if window and wait_until_unused(window):
-        return                                       # it was shown, and then closed (or it crashed)
-    if window is None or window.poll():              # no such browser, or it stopped with an error before showing anything
+    shown = bool(window) and wait_until_unused(window)
+    if shown:
+        time.sleep(2)                                # the end of the browser's process is noticed before the end of its page
+        if not open_pages():
+            return                                   # it was shown, and then closed (or it crashed)
+    elif window is None or window.poll():            # no such browser, or it stopped with an error before showing anything
         webbrowser.open(url)
-    wait_until_unused()                              # ended without an error: a window that was still open shows the app
+        wait_until_unused()
+        return
+    # The process ended but the app is on screen: another process of the browser has taken over. That happens when a
+    # window was still open, and sometimes when Edge starts for the first time.
+    wait_until_unused(patience=CLOSED_SECONDS)
 
 
 def show_again(url, data):

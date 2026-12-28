@@ -88,5 +88,6 @@ if __name__ == "__main__":
         subprocess.run(["taskkill", "/PID", str(window.pid)], check=True)        # without /F: like clicking the X
     else:
         window.terminate()
-    wait_for(lambda: not server.is_running() or server.status() == psutil.STATUS_ZOMBIE, 30, "the app kept running after its window was closed")
-    print("Closing the window stopped the app.")
+    closed = time.time()                             # usually a second; about a minute if Edge changed processes (see launcher.py)
+    wait_for(lambda: not server.is_running() or server.status() == psutil.STATUS_ZOMBIE, 90, "the app kept running after its window was closed")
+    print(f"Closing the window stopped the app after {time.time() - closed:.0f} s.")

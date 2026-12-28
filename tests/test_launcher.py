@@ -26,11 +26,15 @@ class FakeWindow:
 
 class TestShowing(unittest.TestCase):
     def show(self, window, pages):
-        """Run show_until_closed; return the addresses opened in the ordinary browser."""
-        pages = iter(pages)
+        """Run show_until_closed; return the addresses opened in the ordinary browser. self.waited = seconds it took."""
+        pages, self.waited = iter(pages), 0
+
+        def sleep(seconds):
+            self.waited += seconds
+
         with mock.patch.object(launcher, "start_window", return_value=window), \
              mock.patch.object(launcher, "open_pages", side_effect=lambda: next(pages, 0)), \
-             mock.patch.object(launcher, "IDLE_SECONDS", 5), mock.patch.object(launcher.time, "sleep"), \
+             mock.patch.object(launcher.time, "sleep", sleep), \
              mock.patch.object(launcher.webbrowser, "open") as browser:
             launcher.show_until_closed(URL, Path("."))
         return [call.args[0] for call in browser.call_args_list]
@@ -41,14 +45,21 @@ class TestShowing(unittest.TestCase):
     def test_a_window_that_crashed_is_not_opened_again_somewhere_else(self):
         self.assertEqual(self.show(FakeWindow(15, looks=5), [0, 1, 1]), [])
 
+    def test_a_window_that_moves_to_another_process_keeps_the_app(self):
+        """The process that was started ends, but its page is still open: stop only when the page is gone."""
+        self.assertEqual(self.show(FakeWindow(0, looks=3), [1] * 2000), [])
+        self.assertTrue(1000 < self.waited < 1070, self.waited)
+
     def test_a_browser_that_cannot_start_is_replaced_by_the_ordinary_one(self):
         self.assertEqual(self.show(FakeWindow(1, looks=2), []), [URL])
 
     def test_without_edge_or_chrome_the_ordinary_browser_is_used(self):
-        self.assertEqual(self.show(None, []), [URL])
+        self.assertEqual(self.show(None, [1, 1]), [URL])
+        self.assertGreater(self.waited, 15 * 60)             # its tab may only be asleep
 
     def test_a_window_that_was_still_open_takes_over_without_a_second_one(self):
-        self.assertEqual(self.show(FakeWindow(0, looks=1), [1, 1]), [])
+        self.assertEqual(self.show(FakeWindow(0, looks=1), [0] * 300 + [1, 1]), [])     # 2.5 minutes until it shows
+        self.assertTrue(150 < self.waited < 220, self.waited)                            # then closed: stops soon after
 
 
 class TestSleepingLaptop(unittest.TestCase):
