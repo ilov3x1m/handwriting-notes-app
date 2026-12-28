@@ -11,35 +11,42 @@ gatherUsageStats = false
 # Hide the "Deploy" button: this app runs on your computer only.
 toolbarMode = "minimal"
 
-# Notebook-inspired theme: warm paper, ink-blue accent. Streamlit follows the browser's light/dark setting.
+# Theme: neutral greys and one blue, on the scale of Palantir's open-source Blueprint design system
+# (4 px corners, 14 px text, thin borders). Colour is kept for actions and problems. The app follows the
+# light/dark setting of the computer. Spacing and layout are in style.css.
 [theme]
 base = "light"
-font = "sans serif"
-baseRadius = "0.5rem"
-linkColor = "#2C4A7C"
+font = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+codeFont = "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace"
+baseFontSize = 14
+baseRadius = "4px"
+buttonRadius = "4px"
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+headingFontSizes = ["1.6rem", "1.4rem", "1.15rem", "1rem", "1rem", "1rem"]
+showWidgetBorder = true
 
 [theme.light]
-backgroundColor = "#FAF8F3"
-secondaryBackgroundColor = "#F0EDE4"
-textColor = "#1E2A3A"
-primaryColor = "#2C4A7C"
-borderColor = "#D8D3C6"
-# Alerts: amber warnings, green success, red only for real errors.
-orangeColor = "#B26A00"
-yellowColor = "#B26A00"
-greenColor = "#2E7D46"
-redColor = "#B3261E"
-blueColor = "#2C4A7C"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F7F9"
+textColor = "#1C2127"
+primaryColor = "#2D72D2"
+linkColor = "#215DB0"
+borderColor = "#DCE0E5"
+orangeColor = "#935610"
+yellowColor = "#935610"
+greenColor = "#1C6E42"
+redColor = "#AC2F33"
+blueColor = "#215DB0"
 
 [theme.dark]
-backgroundColor = "#14171C"
-secondaryBackgroundColor = "#1E232B"
-textColor = "#EDEBE6"
-primaryColor = "#9DB9F2"
-linkColor = "#9DB9F2"
-borderColor = "#323944"
-orangeColor = "#F2B84B"
-yellowColor = "#F2B84B"
-greenColor = "#6FCB8A"
-redColor = "#FF8A80"
-blueColor = "#9DB9F2"
+backgroundColor = "#1C2127"
+secondaryBackgroundColor = "#252A31"
+textColor = "#F6F7F9"
+primaryColor = "#2D72D2"
+linkColor = "#8ABBFF"
+borderColor = "#383E47"
+orangeColor = "#FBB360"
+yellowColor = "#FBB360"
+greenColor = "#72CA9B"
+redColor = "#FA999C"
+blueColor = "#8ABBFF"

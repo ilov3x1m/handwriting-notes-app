@@ -24,7 +24,7 @@ import config  # noqa: E402
 import images as image_tools  # noqa: E402
 from test_app_ui import AppCase, button, texts  # noqa: E402,F401  (AppCase builds a temporary project with profile 'sam')
 
-NOTES, PROFILE = "Make handwritten notes", "Create a handwriting profile"
+NOTES, PROFILE = "Notes", "Handwriting"
 TEXT = "\n".join(f"Line {n} of my lab notes." for n in range(1, 7))
 
 
@@ -186,7 +186,7 @@ class ImagePanelCase(AppCase):
     def add(self, at, data=None, name="graph.png"):
         self.uploader(at).upload(name, data or graph_png())
         at.run()
-        button(at, "Insert image").click()
+        button(at, "Insert picture").click()
         return at.run()
 
     def ready(self, text=TEXT):
@@ -198,21 +198,21 @@ class ImagePanelCase(AppCase):
 class TestPanelBasics(ImagePanelCase):
     def test_the_picture_section_appears_only_once_a_document_is_loaded(self):
         at = self.start()
-        self.assertEqual([u.key for u in at.file_uploader], ["upload"])
+        self.assertEqual([u.key.rstrip("0123456789") for u in at.file_uploader], ["upload_"])
         at = self.extract()
-        self.assertEqual([u.key for u in at.file_uploader], ["upload", "image_upload_0"])
-        self.assertTrue(any(h.value == "Add images (optional)" for h in at.subheader), texts(at.subheader))
+        self.assertEqual([u.key.rstrip("0123456789") for u in at.file_uploader], ["upload_", "image_upload_"])
+        self.assertEqual([t.label for t in at.tabs], ["Text", "Pictures"])
 
     def test_the_existing_controls_keep_their_positions(self):
         at = self.ready()
         self.assertEqual(at.text_area[0].key, "notes_text")
         self.assertEqual(at.number_input[0].key, "seed")
-        self.assertEqual(at.file_uploader[0].key, "upload")
+        self.assertTrue(at.file_uploader[0].key.startswith("upload_"))
         self.assertEqual(at.selectbox[0].key, "profile_choice")
 
     def test_nothing_is_offered_to_insert_until_a_picture_is_chosen(self):
         at = self.ready()
-        self.assertFalse(any(b.label == "Insert image" for b in at.button))
+        self.assertFalse(any(b.label == "Insert picture" for b in at.button))
         self.assertEqual(at.session_state["images"], [])
 
     def test_choosing_a_picture_shows_a_preview_and_the_spot_before_it_is_inserted(self):
@@ -220,18 +220,20 @@ class TestPanelBasics(ImagePanelCase):
         self.uploader(at).upload("graph.png", graph_png())
         at.run()
         self.assertEqual(len(at.error), 0, texts(at.error))
-        self.assertEqual(len(at.image), 1)                                   # the preview
+        self.assertEqual(len(at.image), 2)                                   # the picture, beside the page
         self.assertEqual(self.pos(at, "new_image_after").value, 6)       # defaults to after the last line
-        self.assertTrue(any(b.label == "Insert image" for b in at.button))
+        self.assertTrue(any(b.label == "Insert picture" for b in at.button))
         self.assertEqual(at.session_state["images"], [])                     # not part of the document yet
 
     def test_inserting_adds_one_picture_with_default_settings_and_empties_the_uploader(self):
-        at = self.add(self.ready())
+        at = self.ready()
+        before = at.session_state["image_uploader_n"]
+        at = self.add(at)
         (entry,) = at.session_state["images"]
         self.assertEqual((entry["name"], entry["size"], entry["align"], entry["after_line"]),
                          ("graph.png", "medium", "center", 6))
         self.assertEqual(self.uploader(at).value, None)
-        self.assertEqual(at.session_state["image_uploader_n"], 1)
+        self.assertEqual(at.session_state["image_uploader_n"], before + 1)
         self.assertEqual(len(at.exception), 0, texts(at.exception))
 
     def test_the_picture_card_has_every_control(self):
@@ -242,7 +244,7 @@ class TestPanelBasics(ImagePanelCase):
         self.assertEqual([at.slider(key=f"img1_{k}").label for k in ("margin", "above", "below")],
                          ["Side margin (points)", "Blank lines above", "Blank lines below"])
         self.assertFalse(at.checkbox(key="img1_white").value)
-        self.assertTrue(any(b.label == "Remove this image" for b in at.button))
+        self.assertTrue(any(b.label == "Remove" for b in at.button))
         caption = " ".join(c.value for c in at.caption)
         self.assertIn("inches", caption)
         self.assertIn("ruled line", caption)
@@ -297,7 +299,7 @@ class TestPanelBasics(ImagePanelCase):
         at = self.add(self.ready())
         self.pos(at).set_value(2)
         at.run()
-        header = next(e.label for e in at.expander if e.label.startswith("Image 1"))
+        header = next(e.label for e in at.expander if e.label.startswith("graph.png"))
         self.assertTrue(header.endswith("After line 2"), header)
 
     def test_the_spot_choices_name_each_line(self):
@@ -318,7 +320,7 @@ class TestPanelBasics(ImagePanelCase):
                 self.uploader(at).upload(name, data)
                 at.run()
                 self.assertTrue(any("could not be used" in e.value for e in at.error), texts(at.error))
-                self.assertFalse(any(b.label == "Insert image" for b in at.button))
+                self.assertFalse(any(b.label == "Insert picture" for b in at.button))
                 self.assertEqual(at.session_state["images"], [])
 
     def test_several_pictures_each_get_their_own_card_and_ids(self):
@@ -334,7 +336,7 @@ class TestPanelBasics(ImagePanelCase):
             at = self.ready()
             self.uploader(at).upload("graph.png", graph_png())
             at.run()
-            button(at, "Insert image").click()
+            button(at, "Insert picture").click()
             at.run()
             self.assertEqual(at.session_state["images"], [])
             self.assertTrue(any("together" in e.value for e in at.error), texts(at.error))
@@ -394,12 +396,10 @@ class TestPanelAndGeneration(ImagePanelCase):
         self.pos(at).set_value(3)
         at.radio(key="img1_size").set_value("large")
         at.run()
-        button(at, "Generate handwritten PDF").click()
-        at.run()
         self.assertEqual(len(at.exception), 0, texts(at.exception))
         result = at.session_state["result"]
         self.assertEqual(result["images"], 1)
-        self.assertTrue(any("with 1 image" in s.value for s in at.success), texts(at.success))
+        self.assertTrue(any("1 picture" in c.value for c in at.caption), texts(at.caption))
         with pymupdf.open(stream=result["pdf"], filetype="pdf") as document:
             page = document[0]
             layer = round(config.PAGE_WIDTH * config.EXTRACT_DPI / 72)               # the handwriting layer is also an image
@@ -408,40 +408,38 @@ class TestPanelAndGeneration(ImagePanelCase):
         self.assertEqual(result["pdf"], expected)
         self.assertAlmostEqual(picture["width"] / picture["height"], 1500 / 900, places=2)      # shape kept
 
-    def test_changing_a_picture_after_generating_marks_the_pdf_out_of_date(self):
+    def test_changing_a_picture_writes_the_pages_again(self):
         at = self.add(self.ready())
-        button(at, "Generate handwritten PDF").click()
-        at.run()
-        self.assertTrue(any("Your notes are ready" in s.value for s in at.success), texts(at.success))
+        before = at.session_state["result"]["pdf"]
         at.radio(key="img1_size").set_value("large")
         at.run()
-        self.assertTrue(any("has changed since this PDF was made" in w.value for w in at.warning), texts(at.warning))
-        self.assertNotIn("Download handwritten PDF", [b.label for b in at.button])          # the old file is hidden until regenerated
-        button(at, "Generate handwritten PDF").click()
+        self.assertNotEqual(at.session_state["result"]["pdf"], before)
+        self.assert_download_matches(at)
+
+    def test_pictures_count_as_work_that_is_not_thrown_away_without_asking(self):
+        at = self.add(self.extract())                                        # the text itself is not edited
+        self.upload(at, "other.pptx", fx.make_pptx_bytes(title="Second Deck"))
+        self.assertEqual(len(at.session_state["images"]), 1)
+        button(at, "Replace my text").click()
         at.run()
-        self.assertTrue(any("Your notes are ready" in s.value for s in at.success), texts(at.success))
+        self.assertEqual(at.session_state["images"], [])
+        self.assertIn("Second Deck", at.text_area[0].value)
 
     def test_removing_the_picture_gives_back_the_text_only_pdf(self):
         at = self.ready()
         text_only = core.generate_pdf(core.new_workspace(), "sam", TEXT, config.APP_DEFAULT_SEED)["pdf"]
         at = self.add(at)
-        button(at, "Generate handwritten PDF").click()
-        at.run()
         self.assertNotEqual(at.session_state["result"]["pdf"], text_only)
         next(b for b in at.button if b.key == "img1_remove").click()
-        at.run()
-        button(at, "Generate handwritten PDF").click()
         at.run()
         self.assertEqual(at.session_state["result"]["pdf"], text_only)
         self.assertEqual(at.session_state["result"]["images"], 0)
 
     def test_a_document_with_only_text_still_generates_exactly_as_before(self):
         at = self.ready()
-        button(at, "Generate handwritten PDF").click()
-        at.run()
         self.assertEqual(at.session_state["result"]["text_hash"], core.text_fingerprint(TEXT))
         self.assertEqual(at.session_state["result"]["images"], 0)
-        self.assertFalse(any("with" in s.value and "image" in s.value for s in at.success))
+        self.assertFalse(any("picture" in c.value for c in at.caption), texts(at.caption))
 
     def test_a_multi_page_document_with_pictures_previews_every_page(self):
         long_text = "\n".join(f"A line of handwritten text number {n}." for n in range(60))
@@ -450,8 +448,6 @@ class TestPanelAndGeneration(ImagePanelCase):
         self.pos(at).set_value(5)
         at.run()
         at = self.add(at)
-        button(at, "Generate handwritten PDF").click()
-        at.run()
         result = at.session_state["result"]
         self.assertGreater(result["page_count"], 2)
         self.assertEqual(result["images"], 2)
@@ -477,6 +473,15 @@ class TestPanelSurvivesNavigation(ImagePanelCase):
                          ("large", "right", 2))
         entry = at.session_state["images"][0]
         self.assertEqual((entry["size"], entry["align"], entry["after_line"]), ("large", "right", 2))
+
+    def test_a_custom_size_survives_visiting_the_other_screen_twice(self):
+        at = self.add(self.ready())
+        at.radio(key="img1_size").set_value("custom").run()
+        for width in (35, 80):
+            at.slider(key="img1_width").set_value(width).run()
+            for page in (PROFILE, NOTES):
+                at.radio(key="page").set_value(page).run()
+            self.assertEqual((at.slider(key="img1_width").value, at.session_state["images"][0]["width_pct"]), (width, width))
 
     def test_a_different_slide_file_keeps_the_pictures_the_person_added(self):
         at = self.add(self.ready("Short text"))

@@ -12,6 +12,7 @@ This is reportlab's native system. PyMuPDF and image pixels use a TOP-LEFT
 origin, so convert in one place only (see preview.py).
 """
 
+import os
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -152,12 +153,15 @@ SENTENCE_PAGE = TEMPLATE_VERSIONS[DEFAULT_TEMPLATE_VERSION]["sentence_page"]
 # Output paths
 # ---------------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
+# Where a person's own files (profiles, samples, output) live. The Mac app sets HANDWRITING_DATA_DIR, because the
+# program files inside an app must never be written to. Unset = next to the source code, as always.
+DATA_DIR = Path(os.environ["HANDWRITING_DATA_DIR"]).expanduser() if os.environ.get("HANDWRITING_DATA_DIR") else None
 TEMPLATE_PDF = BASE_DIR / "template.pdf"
 LAYOUT_JSON = BASE_DIR / "template_layout.json"     # the default (newest) version
 TEMPLATES_DIR = BASE_DIR / "templates"              # templates/v<N>/template.pdf + template_layout.json
-PREVIEW_DIR = BASE_DIR / "output" / "preview"
+PREVIEW_DIR = (DATA_DIR or BASE_DIR) / "output" / "preview"
 PREVIEW_DPI = 150
-GLYPHS_DIR = BASE_DIR / "glyphs"          # extract.py writes glyphs/<user>/
+GLYPHS_DIR = (DATA_DIR or BASE_DIR) / "glyphs"   # extract.py writes glyphs/<user>/
 GLYPH_METADATA_NAME = "glyph_metadata.json"
 
 # ---------------------------------------------------------------------------
@@ -222,7 +226,7 @@ SPACING_WORD_SEPARATION_RATIO = 1.5
 # ---------------------------------------------------------------------------
 # Rendering (render.py)
 # ---------------------------------------------------------------------------
-OUTPUT_DIR = BASE_DIR / "output"
+OUTPUT_DIR = (DATA_DIR or BASE_DIR) / "output"
 
 # Notebook lines. The writing baseline sits ON each ruled line. This writer's
 # glyphs reach about 22 pt above and 8 pt below the baseline, so 36 pt keeps
@@ -302,7 +306,24 @@ SLIDE_TEXT_REPLACEMENTS = {
     "≥": ">=", "≤": "<=", "≠": "!=", "×": "x", "÷": "/",
     "·": "-", "•": "*", "©": "(c)", "®": "(R)", "™": "(TM)",
     "°": " degrees", "½": "1/2", "¼": "1/4", "¾": "3/4",
+    "⅓": "1/3", "⅔": "2/3", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8", "⁄": "/",
+    "‐": "-", "‑": "-", "‒": "-", "―": "-",                      # hyphens that only look like "-"
+    "′": "'", "″": '"', "‚": ",", "„": '"', "‹": "<", "›": ">", "«": '"', "»": '"',
+    "±": "+/-", "≈": "~", "∼": "~", "∞": "infinity", "√": "sqrt", "∑": "sum", "∫": "integral",
+    "∆": "Delta ", "µ": "u",                                      # ∆ and µ are symbols, not the Greek letters
+    "ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ø": "o", "Ø": "O", "ł": "l", "Ł": "L",
+    "đ": "d", "Đ": "D", "ı": "i", "€": "EUR ", "£": "GBP ",
 }
+
+# Greek letters are written as their names, so formulas stay readable ("Δv" -> "Delta v").
+GREEK_NAMES = {
+    "α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon", "ζ": "zeta", "η": "eta", "θ": "theta",
+    "ι": "iota", "κ": "kappa", "λ": "lambda", "μ": "mu", "ν": "nu", "ξ": "xi", "ο": "omicron", "π": "pi",
+    "ρ": "rho", "σ": "sigma", "ς": "sigma", "τ": "tau", "υ": "upsilon", "φ": "phi", "χ": "chi", "ψ": "psi",
+    "ω": "omega", "Γ": "Gamma", "Δ": "Delta", "Θ": "Theta", "Λ": "Lambda", "Ξ": "Xi", "Π": "Pi", "Σ": "Sigma",
+    "Φ": "Phi", "Ψ": "Psi", "Ω": "Omega",
+}
+SLIDES_EMPTY_CELL = "-"             # written for an empty table cell, so the cells after it stay in their column
 
 # Reading order of PowerPoint shapes: shapes whose tops are within this distance
 # (inches) are treated as one row and read left to right.
@@ -379,7 +400,8 @@ APP_MAX_UPLOAD_MB = 50
 APP_MAX_IMAGES = 30                 # images in one document
 APP_MAX_IMAGES_TOTAL_MB = 150       # all pictures of one document together (they are kept in memory)
 APP_DEFAULT_SEED = 7                # same text + same seed = identical handwriting
-APP_PREVIEW_DPI = 100               # page previews are drawn at this resolution
+APP_LIVE_MAX_CHARS = 8000            # pages follow the typing up to this many characters (~25 pages, 1.5 s); longer texts wait for a click
+APP_PREVIEW_DPI = 216           # 3 pixels per point: whole pixels, and sharp on a Retina screen
 APP_PROFILE_NAME_MAX = 32
 APP_WORKSPACE_ROOT = None           # None = <system temp folder>/handwriting_notes_app
 APP_STALE_WORKSPACE_HOURS = 24      # leftover job folders older than this are removed at start

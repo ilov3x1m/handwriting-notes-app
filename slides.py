@@ -67,14 +67,42 @@ EMU_PER_INCH = 914400
 # Text cleaning
 # ---------------------------------------------------------------------------
 
-def clean_text(text):
-    """Make text safe for the renderer. Returns (ascii text, set of characters turned into '?')."""
-    text = text.replace("\v", " ").replace("\n", " ").replace("\r", " ")
+SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱ", "0123456789+-ni")
+EXPONENT = re.compile("(?<=[0-9A-Za-z)\\]])[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱ]+")
+MIXED_NUMBER = re.compile("(?<=\\d)(?=[½¼¾⅓⅔⅛⅜⅝⅞])")
+MICRO_UNIT = re.compile("μ(?=[mgLlsAVFM]\\b)")                   # a Greek mu used as "micro": μm, μg, μL ...
+GREEK = "".join(config.GREEK_NAMES)
+GREEK_LETTER = re.compile(f"(?<![\u0370-\u03ff])[{GREEK}]{{1,2}}(?![\u0370-\u03ff])")   # one or two; longer runs are Greek words
+
+
+def is_invisible(char):
+    """Zero-width spaces, soft hyphens, byte-order marks, emoji variation selectors: nothing to write."""
+    return unicodedata.category(char) == "Cf" or "\ufe00" <= char <= "\ufe0f"
+
+
+def name_greek(match):
+    """Greek letters as names, with a space before a letter that follows ("Δv" -> "Delta v", "2π" -> "2pi")."""
+    names = " ".join(config.GREEK_NAMES[c] for c in match.group())
+    before, after = match.string[:match.start()][-1:], match.string[match.end():][:1]
+    return (" " if before.isalpha() else "") + names + (" " if after.isalpha() else "")
+
+
+def plain_characters(text, keep=""):
+    """Rewrite characters the renderer cannot draw as plain ASCII, keeping their meaning where possible.
+
+    Line breaks and spacing are kept. `keep` lists characters to leave alone (the handwritten bullet).
+    Returns (text, set of characters that had to become "?").
+    """
+    text = "".join(c for c in text if c in keep or not is_invisible(c))
+    text = MIXED_NUMBER.sub(" ", text)                                 # 1½ is "1 1/2", never "11/2"
+    text = EXPONENT.sub(lambda m: "^" + m.group().translate(SUPERSCRIPTS), text)      # m/s² is "m/s^2", not "m/s2"
+    text = GREEK_LETTER.sub(name_greek, MICRO_UNIT.sub("u", text))
     for old, new in {**config.TYPOGRAPHIC_REPLACEMENTS, **config.SLIDE_TEXT_REPLACEMENTS}.items():
-        text = text.replace(old, new)
+        if old not in keep:
+            text = text.replace(old, new)
     out, unknown = [], set()
     for char in text:
-        if 32 <= ord(char) < 127:
+        if 32 <= ord(char) < 127 or char == "\n" or char in keep:
             out.append(char)
         elif char.isspace():
             out.append(" ")
@@ -83,10 +111,16 @@ def clean_text(text):
             base = "".join(c for c in unicodedata.normalize("NFKD", char) if not unicodedata.combining(c))
             if base and all(32 <= ord(c) < 127 for c in base):
                 out.append(base)
-            else:
+            elif not unicodedata.combining(char):                      # a stray accent on its own is dropped
                 out.append("?")
                 unknown.add(char)
-    return " ".join("".join(out).split()), unknown
+    return "".join(out), unknown
+
+
+def clean_text(text):
+    """Make text safe for the renderer, as one line. Returns (ascii text, set of characters turned into '?')."""
+    text, unknown = plain_characters(text.replace("\v", " ").replace("\n", " ").replace("\r", " "))
+    return " ".join(text.split()), unknown
 
 
 # ---------------------------------------------------------------------------
@@ -210,6 +244,20 @@ def boxes_overlap(a, b):
     return 0.0 if width <= 0 or height <= 0 or smaller <= 0 else width * height / smaller
 
 
+def table_row_text(row):
+    """One table row as "a | b | c" ("" if the row is blank).
+
+    An empty cell is written as "-": leaving it out would move every later value one column to the left.
+    Rows with merged cells have no regular columns, so only their text is kept.
+    """
+    texts = [cell.text.strip() for cell in row.cells]
+    if not any(texts):
+        return ""
+    if any(cell.is_merge_origin or cell.is_spanned for cell in row.cells):
+        return " | ".join(t for t in texts if t)
+    return " | ".join(t or config.SLIDES_EMPTY_CELL for t in texts)
+
+
 def extract_slide(slide, number, slide_height):
     """Raw slide dict (text not yet cleaned) from one PowerPoint slide."""
     from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -232,7 +280,7 @@ def extract_slide(slide, number, slide_height):
                     warnings.append(message)
 
         if getattr(shape, "has_table", False) and shape.has_table:
-            rows = [" | ".join(c.text.strip() for c in row.cells if c.text.strip()) for row in shape.table.rows]
+            rows = [table_row_text(row) for row in shape.table.rows]
             elements = [{"type": "table_row", "text": r, "level": 0, "structure": "explicit"} for r in rows if r]
         elif shape.has_text_frame and shape.text_frame.text.strip():
             if kind in ("TITLE", "CENTER_TITLE"):
@@ -289,7 +337,7 @@ def extract_pptx(path):
         presentation = Presentation(str(path))
     except Exception as error:
         raise ExtractError(f"{path} could not be opened as a PowerPoint file ({type(error).__name__}: {error}). "
-                           "Is it a valid .pptx? Old .ppt files are not supported.")
+                           "Is it a valid .pptx? Old .ppt files are not supported.") from error
     slides = [extract_slide(slide, number, presentation.slide_height)
               for number, slide in enumerate(presentation.slides, start=1)]
     method = "python-pptx: title placeholders, paragraphs, bullet settings (explicit or inherited), levels, tables"

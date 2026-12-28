@@ -23,6 +23,14 @@
 !/spacing_preview.py
 !/template.py
 !/icon.png
+!/style.css
+!/live_text.js
+
+# Mac app (its source; the built app in build/ stays out)
+!/mac/
+/mac/*
+!/mac/*.py
+!/mac/*.swift
 
 # Blank (unfilled) templates and their layouts
 !/template.pdf
@@ -47,3 +55,14 @@
 
 __pycache__/
 .DS_Store
+
+# Never commit secrets, environments, or caches (on top of the allowlist above)
+.env
+.env.*
+*.pem
+*.key
+secrets.toml
+.venv/
+venv/
+*.pyc
+.pytest_cache/

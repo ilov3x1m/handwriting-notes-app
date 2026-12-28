@@ -21,7 +21,7 @@ import config  # noqa: E402
 from test_app_ui import AppCase, button, texts  # noqa: E402,F401
 from test_pdf_tables import table_pdf_bytes  # noqa: E402
 
-NOTES, PROFILE = "Make handwritten notes", "Create a handwriting profile"
+NOTES, PROFILE = "Notes", "Handwriting"
 
 
 def png(size=(900, 450)):
@@ -33,10 +33,6 @@ def png(size=(900, 450)):
 class CompactCase(AppCase):
     def table_document(self):
         return self.extract("lab.pdf", table_pdf_bytes())
-
-    def generate_now(self, at):
-        button(at, "Generate handwritten PDF").click()
-        return at.run()
 
 
 class TestDefaults(CompactCase):
@@ -64,19 +60,17 @@ class TestDefaults(CompactCase):
         at = self.table_document()
         self.assertEqual(at.text_area[0].key, "notes_text")
         self.assertEqual(at.number_input[0].key, "seed")
-        self.assertEqual(at.file_uploader[0].key, "upload")
+        self.assertTrue(at.file_uploader[0].key.startswith("upload_"))
         self.assertEqual(at.selectbox[0].key, "profile_choice")
 
 
 class TestGenerating(CompactCase):
     def test_the_compact_layout_is_used_when_ticked_and_the_default_when_not(self):
         at = self.table_document()
-        at = self.generate_now(at)
         compact = at.session_state["result"]
         self.assertEqual(compact["layout"], "compact")
         at.checkbox(key="compact_layout").uncheck()
         at.run()
-        at = self.generate_now(at)
         standard = at.session_state["result"]
         self.assertEqual(standard["layout"], "standard")
         self.assertNotEqual(compact["pdf"], standard["pdf"])
@@ -84,7 +78,7 @@ class TestGenerating(CompactCase):
         self.assertEqual(len(at.exception), 0, texts(at.exception))
 
     def test_the_compact_pdf_has_the_table_drawn_as_ruling(self):
-        at = self.generate_now(self.table_document())
+        at = self.table_document()
         with pymupdf.open(stream=at.session_state["result"]["pdf"], filetype="pdf") as document:
             grey = [d for d in document[0].get_drawings() if d.get("color") and abs(d["color"][0] - config.TABLE_RULE_GRAY) < 0.01]
         self.assertGreaterEqual(len(grey), 8)
@@ -92,34 +86,31 @@ class TestGenerating(CompactCase):
     def test_the_inline_option_changes_the_result_when_ticked(self):
         short = [["Run", "Time (s)", "Note"], ["1", "0-6", "fast"], ["2", "6-14", "slow"], ["3", "14-20", "stop"]]
         at = self.extract("short.pdf", table_pdf_bytes(short, column_x=(120, 220, 320, 0)))
-        at = self.generate_now(at)
         grid = at.session_state["result"]["pdf"]
         at.checkbox(key="inline_tables").check()
         at.run()
-        at = self.generate_now(at)
         self.assertNotEqual(at.session_state["result"]["pdf"], grid)
 
-    def test_changing_the_layout_after_generating_marks_the_pdf_out_of_date(self):
-        at = self.generate_now(self.table_document())
-        self.assertTrue(any("Your notes are ready" in s.value for s in at.success), texts(at.success))
+    def test_changing_the_layout_writes_the_pages_again(self):
+        at = self.table_document()
+        self.assert_download_matches(at)
         at.checkbox(key="compact_layout").uncheck()
         at.run()
-        self.assertTrue(any("has changed since this PDF was made" in w.value for w in at.warning), texts(at.warning))
-        self.assertNotIn("Download handwritten PDF", [b.label for b in at.button])
+        self.assertEqual(at.session_state["result"]["layout"], "standard")
+        self.assert_download_matches(at)
 
     def test_a_document_without_a_table_generates_exactly_as_before(self):
-        at = self.generate_now(self.extract())
+        at = self.extract()
         result = at.session_state["result"]
         self.assertEqual(result["layout"], "standard")
         self.assertEqual(result["text_hash"], core.text_fingerprint(at.text_area[0].value))
 
     def test_compact_works_together_with_a_picture(self):
         at = self.table_document()
-        at.file_uploader(key="image_upload_0").upload("graph.png", png())
+        at.file_uploader(key=f"image_upload_{at.session_state['image_uploader_n']}").upload("graph.png", png())
         at.run()
-        button(at, "Insert image").click()
+        button(at, "Insert picture").click()
         at.run()
-        at = self.generate_now(at)
         result = at.session_state["result"]
         self.assertEqual((result["layout"], result["images"]), ("compact", 1))
         self.assertEqual(len(at.exception), 0, texts(at.exception))

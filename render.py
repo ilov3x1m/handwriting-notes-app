@@ -40,6 +40,7 @@ embedded in the PDF as separate, losslessly stored images (see images.py), not m
 """
 
 import argparse
+import functools
 import json
 import math
 import os
@@ -50,6 +51,7 @@ import sys
 
 import pymupdf
 from PIL import Image, ImageDraw, ImageFont
+from reportlab import rl_config
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
@@ -216,10 +218,23 @@ def make_fallback_glyph(char, font):
     return {"char": char, "sample": None, "image": rgba, "baseline_row": float(-top + pad)}
 
 
+@functools.lru_cache(maxsize=4)
+def ink_table(threshold):
+    """Lookup table that turns alpha values into ink (255) or no ink (0)."""
+    return [255 if a >= threshold else 0 for a in range(256)]
+
+
 def ink_box(image):
-    """Bounding box (left, top, right, bottom) of the visible ink in an RGBA image."""
-    mask = image.getchannel("A").point(lambda a: 255 if a >= config.GLYPH_INK_ALPHA else 0)
-    return mask.getbbox()
+    """Bounding box (left, top, right, bottom) of the visible ink in an RGBA image or an alpha ("L") mask."""
+    alpha = image if image.mode == "L" else image.getchannel("A")
+    return alpha.point(ink_table(config.GLYPH_INK_ALPHA)).getbbox()
+
+
+def black_ink(alpha):
+    """An RGBA image of black ink with this alpha mask."""
+    image = Image.new("RGBA", alpha.size, (0, 0, 0, 0))
+    image.putalpha(alpha)
+    return image
 
 
 def normalize_baselines(library):
@@ -287,6 +302,9 @@ def transform_glyph(glyph, rng, base_scale, jitter=True):
     Rotation is about the point on the baseline under the glyph's centre, so the
     glyph tilts in place on the line. The image is trimmed to its visible ink and
     baseline_row is updated for the trim, so layout can rely on both.
+
+    Handwriting is always black, so only the alpha mask is resized and rotated: the same result as working on
+    all four RGBA channels, for a quarter of the work.
     """
     if jitter:
         scale = base_scale * (1 + rng.uniform(-config.SCALE_JITTER, config.SCALE_JITTER))
@@ -295,7 +313,9 @@ def transform_glyph(glyph, rng, base_scale, jitter=True):
     else:
         scale, angle, dy = base_scale, 0.0, 0.0
 
-    source = glyph["image"]
+    if "alpha" not in glyph:
+        glyph["alpha"] = glyph["image"].getchannel("A")
+    source = glyph["alpha"]
     width, height = max(1, round(source.width * scale)), max(1, round(source.height * scale))
     scaled = source.resize((width, height), Image.LANCZOS)  # one scale for both axes: shape is kept
     baseline = glyph["baseline_row"] * height / source.height
@@ -304,13 +324,14 @@ def transform_glyph(glyph, rng, base_scale, jitter=True):
     pivot = (width / 2, baseline)
     reach = max(math.hypot(x - pivot[0], y - pivot[1]) for x in (0, width) for y in (0, height))
     margin = math.ceil(reach * math.radians(config.ROTATION_MAX_DEG)) + 2
-    canvas_image = Image.new("RGBA", (width + 2 * margin, height + 2 * margin), (0, 0, 0, 0))
+    canvas_image = Image.new("L", (width + 2 * margin, height + 2 * margin), 0)
     canvas_image.paste(scaled, (margin, margin))
     if angle:
         canvas_image = canvas_image.rotate(angle, resample=Image.BICUBIC, center=(pivot[0] + margin, pivot[1] + margin))
 
     box = ink_box(canvas_image) or (0, 0, canvas_image.width, canvas_image.height)
-    return {"char": glyph["char"], "sample": glyph["sample"], "image": canvas_image.crop(box),
+    alpha = canvas_image.crop(box)
+    return {"char": glyph["char"], "sample": glyph["sample"], "image": black_ink(alpha), "alpha": alpha,
             "baseline_row": margin + baseline - box[1], "dy": dy, "angle": angle, "scale": scale}
 
 
@@ -791,12 +812,16 @@ def paste_position(x_left, baseline, item):
 
 
 def compose_page(page, ctx):
-    """Handwriting layer for one page: transparent RGBA, writing only (no paper, no rules)."""
-    layer = Image.new("RGBA", ctx["page_size"], (0, 0, 0, 0))
+    """Handwriting layer for one page: black ink on transparent (mode "LA"), writing only (no paper, no rules).
+
+    Solid ink is painted through each glyph's mask. (Pasting an RGBA glyph through its own alpha, as this used
+    to do, multiplied the alpha by itself and made every soft pen edge half as dark as it was written.)
+    """
+    ink = Image.new("L", ctx["page_size"], 0)
     for line in page["lines"]:
         for x_left, item in line["items"]:
-            layer.paste(item["image"], paste_position(x_left, line["baseline"], item), item["image"])
-    return layer
+            ink.paste(255, paste_position(x_left, line["baseline"], item), item["alpha"])
+    return Image.merge("LA", (Image.new("L", ink.size, 0), ink))
 
 
 def px_to_pdf_y(row_px, ctx):
@@ -834,6 +859,15 @@ def draw_images(pdf, page, ctx):
 
 def write_pdf(pages, ctx, path):
     """Write the multipage PDF: paper and ruled lines as vector graphics, images, then handwriting on top."""
+    text_encoding = rl_config.useA85
+    rl_config.useA85 = 0            # store image data as it is: text-encoding it is slow and makes the file 25% bigger
+    try:
+        _write_pdf(pages, ctx, path)
+    finally:
+        rl_config.useA85 = text_encoding
+
+
+def _write_pdf(pages, ctx, path):
     # invariant=1 removes timestamps, so the same seed gives byte-identical files.
     pdf = canvas.Canvas(str(path), pagesize=(config.PAGE_WIDTH, config.PAGE_HEIGHT), invariant=1)
     pdf.setTitle("Handwritten notes")

@@ -74,7 +74,7 @@ class TestNormalization(unittest.TestCase):
         self.assertEqual(extract.validate_pdf(document, self.layout), [])
 
     def test_expanded_page_is_trimmed_and_glyphs_are_identical_to_the_normal_export(self):
-        data = expand_pages(self.good, {4: (-59.03, 0, 463.09, 729.21)})   # the real John.pdf geometry
+        data = expand_pages(self.good, {4: (-59.03, 0, 463.09, 729.21)})   # the geometry of a real export
         path, out, metadata, warnings = self.run_extract(data, "expanded.pdf")
         self.assertEqual((metadata["meta"]["extracted_samples"], metadata["meta"]["expected_samples"]), (225, 225))
         self.assertEqual(glyph_files(out), glyph_files(self.reference))        # same crops, same alignment

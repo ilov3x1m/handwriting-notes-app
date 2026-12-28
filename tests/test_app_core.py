@@ -249,6 +249,8 @@ class TestUploads(Sandbox):
                 core.extract_notes(core.new_workspace(), name, data)
             self.assertEqual(caught.exception.step, "Reading the document")
             self.assertNotIn(str(self.root), caught.exception.message)
+            self.assertIn(name, caught.exception.message)                    # their file name, not the temporary one
+            self.assertNotRegex(caught.exception.message, r"upload\.|job_|Error")
 
     def test_an_unexpected_failure_in_the_pipeline_is_reported_with_details(self):
         with mock.patch.object(slides, "extract_document", side_effect=RuntimeError("boom inside slides")):

@@ -446,7 +446,7 @@ def extract_pdf(path):
     try:
         document = pymupdf.open(path)
     except Exception as error:
-        raise ExtractError(f"{path} could not be opened as a PDF ({type(error).__name__}: {error}).")
+        raise ExtractError(f"{path} could not be opened as a PDF ({type(error).__name__}: {error}).") from error
     if document.needs_pass:
         raise ExtractError(f"{path} is password protected.")
     try:

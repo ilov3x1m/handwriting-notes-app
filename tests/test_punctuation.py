@@ -1,7 +1,7 @@
 """Milestone 8 tests: template V2 (punctuation page), V1 compatibility, extraction and rendering.
 
 Everything here uses SYNTHETIC data (solid blocks and drawn stems). None of it says anything about
-real handwriting; that needs a template Isaiah fills in on the reMarkable 2.
+real handwriting; that needs a template filled in by hand on the reMarkable 2.
 """
 
 import json

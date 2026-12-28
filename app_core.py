@@ -72,7 +72,9 @@ def scrub_paths(message):
     """Remove absolute file system paths from a message so people only see file names."""
     text = str(message)
     # Longest first: the project or a job folder may live inside the temp folder.
-    for prefix in sorted({str(config.BASE_DIR), str(workspace_root()), tempfile.gettempdir()}, key=len, reverse=True):
+    # The data folder is listed because its path can contain spaces, which the general pattern below cannot follow.
+    folders = {str(config.BASE_DIR), str(data_root()), str(workspace_root()), tempfile.gettempdir()}
+    for prefix in sorted(folders, key=len, reverse=True):
         text = text.replace(prefix.rstrip("/") + "/", "")
     return re.sub(r"(?<![\w.])/(?:[^\s'\"():,]+/)+([^\s'\"():,]+)", r"\1", text)
 
@@ -88,6 +90,42 @@ def as_app_error(error):
 def technical_details(error):
     """Traceback text for a troubleshooting panel (paths are left in, it is for developers)."""
     return "".join(traceback.format_exception(type(error), error, error.__traceback__))
+
+
+# ---------------------------------------------------------------------------
+# The person's own files
+# ---------------------------------------------------------------------------
+
+def data_root():
+    """Folder that holds the person's own files: the Mac app's data folder, or the project folder."""
+    return Path(config.DATA_DIR or config.BASE_DIR)
+
+
+def preferences_path():
+    """Where the Mac app remembers small choices. None when running from source, which keeps nothing."""
+    return Path(config.DATA_DIR) / "preferences.json" if config.DATA_DIR else None
+
+
+def default_profile(ready):
+    """The profile to start with: the one used last (Mac app), else "amaya", else the first one."""
+    path, last = preferences_path(), None
+    if path:
+        try:
+            last = json.loads(path.read_text(encoding="utf-8")).get("profile")
+        except (OSError, ValueError, AttributeError):
+            last = None                                      # no choice saved yet, or an unreadable file
+    if last in ready:
+        return last
+    return "amaya" if "amaya" in ready else ready[0]
+
+
+def remember_profile(name):
+    path = preferences_path()
+    if path:
+        try:
+            path.write_text(json.dumps({"profile": name}) + "\n", encoding="utf-8")
+        except OSError:
+            pass                                             # a convenience only; never stop the work for it
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +166,6 @@ def cleanup_stale_workspaces(max_age_hours=None):
 
 def profile_version(glyph_dir):
     """Template version a profile was made from (1 for profiles that predate the field)."""
-    import json
     try:
         with open(Path(glyph_dir) / config.GLYPH_METADATA_NAME, encoding="utf-8") as f:
             version = json.load(f)["meta"].get("template_version", 1)
@@ -201,7 +238,6 @@ def profile_directory(name):
 
 def profile_characters(name):
     """Characters a profile has samples for, read from its metadata file."""
-    import json
     with open(profile_directory(name) / config.GLYPH_METADATA_NAME, encoding="utf-8") as f:
         return {g["char"] for g in json.load(f)["glyphs"]}
 
@@ -226,7 +262,6 @@ def validate_new_profile_name(name):
 
 def glyph_preview_png(name):
     """A picture of one sample of every character in a profile, using the metadata to find the files."""
-    import json
     directory = profile_directory(name)
     with open(directory / config.GLYPH_METADATA_NAME, encoding="utf-8") as f:
         records = json.load(f)["glyphs"]
@@ -251,6 +286,19 @@ def glyph_preview_png(name):
     buffer = io.BytesIO()
     sheet.save(buffer, "PNG")
     return buffer.getvalue()
+
+
+def handwriting_sample(name, text):
+    """A few words in a profile's handwriting, as a PNG with black ink on nothing. Returns {"png", "width"}.
+
+    The width is in screen pixels at the size the words would have on paper.
+    """
+    pages, ctx, _, _ = render.render_text(text, profile_directory(name), config.APP_DEFAULT_SEED)
+    words = render.compose_page(pages[0], ctx)
+    words = words.crop(words.getchannel("A").getbbox())
+    buffer = io.BytesIO()
+    words.save(buffer, "PNG")
+    return {"png": buffer.getvalue(), "width": round(words.width / config.EXTRACT_DPI * 96)}
 
 
 # ---------------------------------------------------------------------------
@@ -340,6 +388,16 @@ def summarize_warnings(warnings, unit):
             "notes": listing(groups["info"])}
 
 
+OWN_TEXT = "text"                                            # extraction["kind"] when the person writes their own text
+
+
+def own_text_document():
+    """What extract_notes() returns, for text the person types or pastes instead of uploading a file."""
+    summary = {"slides": 0, "slides_with_text": 0, "elements": 0}
+    return {"kind": OWN_TEXT, "display_name": "My notes", "document": {"summary": summary}, "notes_text": "",
+            "warnings": [], "sha256": None}
+
+
 def extract_notes(workspace, filename, data):
     """Read an uploaded .pptx/.pdf with slides.py. Returns a dict for the review screen."""
     kind = validate_upload(filename, data)
@@ -348,7 +406,11 @@ def extract_notes(workspace, filename, data):
     try:
         document = slides.extract_document(str(path))
     except ExtractError as error:
-        raise AppError(scrub_paths(error), step="Reading the document")
+        name = safe_display_name(filename)              # people know their own file name, not the temporary one
+        if error.__cause__:                             # the file itself did not open: say so without the internal reason
+            raise AppError(f"{name} could not be opened. It may be damaged, or saved in an older format.",
+                           step="Reading the document", details=technical_details(error))
+        raise AppError(scrub_paths(str(error).replace(str(path), name)), step="Reading the document")
     except Exception as error:                          # a damaged file can fail in many ways
         raise AppError("The document could not be read. It may be damaged or in an unusual format.",
                        step="Reading the document", details=technical_details(error))
@@ -357,7 +419,6 @@ def extract_notes(workspace, filename, data):
     document["source"]["path"] = display
     notes = slides.to_notes_text(document)
     slides.write_text(Path(workspace) / "notes.txt", notes)
-    import json
     slides.write_text(Path(workspace) / "notes.json", json.dumps(document, indent=2) + "\n")
     return {"kind": kind, "display_name": display, "document": document, "notes_text": notes,
             "warnings": collect_warnings(document), "sha256": hashlib.sha256(data).hexdigest()}
@@ -366,6 +427,27 @@ def extract_notes(workspace, filename, data):
 # ---------------------------------------------------------------------------
 # Making the handwritten PDF
 # ---------------------------------------------------------------------------
+
+def writable_text(text, available=()):
+    """The text as it will be written: characters no profile has (é, →, ²) become plain ones, line by line.
+
+    Returns (text, warnings). Plain text comes back exactly as it went in.
+    """
+    keep = render.BULLET if render.BULLET in available else ""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    plain, unknown = slides.plain_characters(text, keep=keep)
+    changed = sorted({c for c in text if ord(c) > 126 and c not in keep and c not in unknown
+                      and c not in config.TYPOGRAPHIC_REPLACEMENTS and not c.isspace() and not slides.is_invisible(c)})
+    warnings = []
+    if changed:
+        # Shown the way they come out after a letter, because an exponent (x² -> x^2) depends on what is before it.
+        shown = ", ".join(f"{c} as {slides.plain_characters('x' + c)[0][1:].strip()}" for c in changed[:12])
+        warnings.append(f"Some characters are replaced with plain ones that can be written: {shown}"
+                        + (f" and {len(changed) - 12} more." if len(changed) > 12 else "."))
+    if unknown:
+        warnings.append("Some characters cannot be written and are replaced with '?': " + " ".join(sorted(unknown)))
+    return plain, warnings
+
 
 def check_text(text, profile_name):
     """Can this text be written with this profile? Returns {"ok", "errors", "warnings"}."""
@@ -378,7 +460,7 @@ def check_text(text, profile_name):
             available = profile_characters(profile_name)
         except (AppError, OSError, KeyError, ValueError):
             available = set()
-    normalized, notes = render.normalize_text(text, keep=render.BULLET if render.BULLET in available else "")
+    normalized, notes = writable_text(text, available)
     warnings.extend(notes)
     if profile_name:
         missing = sorted({c for c in normalized if c.isalnum() and c not in available})
@@ -423,6 +505,9 @@ def generate_pdf(workspace, profile_name, text, seed, images=None, layout=None):
     if not verdict["ok"]:
         raise AppError(verdict["errors"][0], step="Checking the text")
     fingerprint = document_fingerprint(text, images, layout)
+    text, _ = writable_text(text, profile_characters(profile_name))
+    # macOS empties old temporary folders, so a window left open for days can lose its job folder.
+    Path(workspace).mkdir(parents=True, exist_ok=True)
     try:
         if layout and layout.get("compact"):
             pages, ctx, warnings, normalized = render.render_text(
@@ -432,7 +517,7 @@ def generate_pdf(workspace, profile_name, text, seed, images=None, layout=None):
             pages, ctx, warnings, normalized = render.render_text(text, directory, seed, images)
         else:
             pages, ctx, warnings, normalized = render.render_text(text, directory, seed)
-        path = Path(workspace) / f"notes_{fingerprint[:12]}_{seed}.pdf"
+        path = Path(workspace) / "notes_pages.pdf"           # one name: the pages are rewritten with every edit
         render.write_pdf(pages, ctx, path)
     except ExtractError as error:
         raise AppError(scrub_paths(error), step="Rendering handwritten pages")
@@ -456,17 +541,26 @@ def generate_pdf(workspace, profile_name, text, seed, images=None, layout=None):
 _decoded = collections.OrderedDict()           # sha256 -> decoded image, so a screen redraw does not decode again
 
 
-def decode_image(entry):
-    """The decoded picture for an image entry (cached; at most 8 are kept)."""
-    key = entry["sha256"]
-    if key in _decoded:
-        _decoded.move_to_end(key)
-        return _decoded[key]
-    loaded = image_tools.load_image(entry["data"])
-    _decoded[key] = loaded
+def remember_decoded(loaded):
+    """Keep a decoded picture for the next redraw (the 8 most recent; they are large)."""
+    _decoded[loaded["sha256"]] = loaded
+    _decoded.move_to_end(loaded["sha256"])
     while len(_decoded) > 8:
         _decoded.popitem(last=False)
+
+
+def decode_image(entry):
+    """The decoded picture for an image entry (cached)."""
+    loaded = _decoded.get(entry["sha256"]) or image_tools.load_image(entry["data"])
+    remember_decoded(loaded)
     return loaded
+
+
+def picture_preview(loaded):
+    """PNG for the screen, made once per picture and kept with it."""
+    if "preview" not in loaded:
+        loaded["preview"] = image_tools.preview_png(loaded)
+    return loaded["preview"]
 
 
 def check_image_upload(filename, data):
@@ -476,8 +570,13 @@ def check_image_upload(filename, data):
         raise UploadError("Choose a picture (PNG, JPG or WEBP) first.")
     if suffix and suffix not in config.APP_ALLOWED_IMAGE_TYPES:
         raise UploadError(f"'.{suffix}' pictures are not supported. Use PNG, JPG or WEBP.")
+    known = _decoded.get(hashlib.sha256(data).hexdigest())   # a waiting upload is checked again on every screen redraw
+    if known:
+        return known
     try:
-        return image_tools.load_image(data)
+        loaded = image_tools.load_image(data)
+        remember_decoded(loaded)
+        return loaded
     except image_tools.ImageError as error:
         raise UploadError(str(error), step="Reading the image")
     except Exception as error:
@@ -502,7 +601,6 @@ def make_image_entry(entry_id, filename, data, after_line, **settings):
     loaded = check_image_upload(filename, data)
     entry = image_tools.new_placement(name=safe_display_name(filename), after_line=after_line, **settings)
     entry.update(id=entry_id, data=data, sha256=loaded["sha256"])
-    _decoded[loaded["sha256"]] = loaded
     return entry
 
 
@@ -510,7 +608,6 @@ def replace_image_data(entry, filename, data):
     """The same placement with a different picture (new bytes, new name); the settings are kept."""
     loaded = check_image_upload(filename, data)
     replaced = dict(entry, data=data, sha256=loaded["sha256"], name=safe_display_name(filename))
-    _decoded[loaded["sha256"]] = loaded
     return replaced
 
 
@@ -584,7 +681,7 @@ def template_pdf_bytes():
 
 def unique_sample_name(name):
     """File name for keeping the uploaded template in samples/ without touching an existing file."""
-    folder = Path(config.BASE_DIR) / "samples"
+    folder = data_root() / "samples"
     taken = {p.name.casefold() for p in folder.iterdir()} if folder.is_dir() else set()
     candidate, number = f"{name}.pdf", 2
     while candidate.casefold() in taken:
@@ -668,8 +765,8 @@ def create_profile(name, pdf_bytes, workspace, progress=None):
         Path(config.GLYPHS_DIR).mkdir(parents=True, exist_ok=True)
         shutil.copytree(staging, target)                     # fails if the folder already exists
         created = True
-        samples = Path(config.BASE_DIR) / "samples"
-        samples.mkdir(exist_ok=True)
+        samples = data_root() / "samples"
+        samples.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(upload, samples / sample_name)       # keep the source PDF, as the other profiles do
         problems = check_profile(target)
         if problems:
@@ -677,7 +774,7 @@ def create_profile(name, pdf_bytes, workspace, progress=None):
     except Exception as error:
         if created:
             shutil.rmtree(target, ignore_errors=True)        # never leave a half-made profile behind
-            (Path(config.BASE_DIR) / "samples" / sample_name).unlink(missing_ok=True)
+            (data_root() / "samples" / sample_name).unlink(missing_ok=True)
         message = error.message if isinstance(error, AppError) else "The profile could not be saved."
         raise fail(6, message, None if isinstance(error, AppError) else error)
 

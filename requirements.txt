@@ -3,4 +3,4 @@ pymupdf>=1.24
 pillow>=10.0
 numpy>=1.26
 python-pptx>=1.0
-streamlit>=1.40
+streamlit>=1.66
