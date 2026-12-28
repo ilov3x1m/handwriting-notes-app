@@ -48,6 +48,8 @@ def app_window():
     """The app's own window: the Mac app itself, or Edge or Chrome started with --app."""
     for process in psutil.process_iter(["name", "cmdline"]):
         line = " ".join(process.info["cmdline"] or [])
+        if "installed.py" in line:                       # this script: the app's name is in its own command
+            continue
         if ("--app=http://localhost" in line and "--type=" not in line) or line.rstrip().endswith("MacOS/Handwritten Notes"):
             return process
     return None
