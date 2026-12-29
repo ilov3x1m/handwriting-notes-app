@@ -183,7 +183,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         spinner.style = .spinning
         message.textColor = .secondaryLabelColor
-        let mascot = NSImageView(image: NSApp.applicationIconImage)       // Stealth, from the app's icon
+        // Stealth, from the app's own files. Never ask macOS for the icon here (applicationIconImage): on a new Mac with
+        // an Intel chip the answer took more than 90 seconds, and the app stood still until it came.
+        let mascot = NSImageView(image: NSImage(contentsOf: Bundle.main.resourceURL!.appendingPathComponent("app/icon.png")) ?? NSImage())
         mascot.setAccessibilityElement(false)
         NSLayoutConstraint.activate([mascot.widthAnchor.constraint(equalToConstant: 112), mascot.heightAnchor.constraint(equalToConstant: 112)])
         let waiting = NSStackView(views: [mascot, spinner, message])

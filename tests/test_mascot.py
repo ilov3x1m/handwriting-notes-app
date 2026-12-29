@@ -57,6 +57,11 @@ class TestDrawings(unittest.TestCase):
             difference = ImageChops.difference(saved.convert("RGBA"), make_icon.draw(make_icon.PNG_SIZE))
         self.assertLess(max(ImageStat.Stat(difference).mean), 1, "run: python mac/make_icon.py icon.png")
 
+    def test_the_mac_app_does_not_wait_for_macos_to_draw_its_icon(self):
+        """Asking macOS for the icon while starting stopped the app for minutes on a new Mac with an Intel chip."""
+        code = [line.split("//")[0] for line in (PROJECT / "mac/HandwrittenNotes.swift").read_text(encoding="utf-8").splitlines()]
+        self.assertFalse([line for line in code if "applicationIconImage" in line or ".icon(forFile" in line])
+
     def test_every_version_of_the_app_gets_the_drawings(self):
         sys.path.insert(0, str(PROJECT / "desktop"))
         self.addCleanup(sys.path.remove, str(PROJECT / "desktop"))
