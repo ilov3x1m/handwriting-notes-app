@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // MARK: Starting and stopping
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = NSAppearance(named: .aqua)       // one look for the app, also on a Mac in dark mode
         buildMenu()
         buildWindow()
         startServer()
@@ -182,7 +183,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         spinner.style = .spinning
         message.textColor = .secondaryLabelColor
-        let waiting = NSStackView(views: [spinner, message])
+        let mascot = NSImageView(image: NSApp.applicationIconImage)       // Stealth, from the app's icon
+        mascot.setAccessibilityElement(false)
+        NSLayoutConstraint.activate([mascot.widthAnchor.constraint(equalToConstant: 112), mascot.heightAnchor.constraint(equalToConstant: 112)])
+        let waiting = NSStackView(views: [mascot, spinner, message])
         waiting.orientation = .vertical
         waiting.spacing = 14
         waiting.translatesAutoresizingMaskIntoConstraints = false
@@ -202,11 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = appName
-        window.titlebarAppearsTransparent = true    // the title bar has the colour of the app's own bar (--pane in style.css)
-        window.backgroundColor = NSColor(name: nil) { look in
-            look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                ? NSColor(srgbRed: 0x1C / 255, green: 0x21 / 255, blue: 0x27 / 255, alpha: 1) : .white
-        }
+        window.titlebarAppearsTransparent = true    // the title bar has the colour of the app's own bar (--canvas in style.css)
+        window.backgroundColor = NSColor(srgbRed: 0xEF / 255, green: 0xE3 / 255, blue: 0xCF / 255, alpha: 1)
         window.contentView = content
         window.contentMinSize = NSSize(width: 480, height: 480)
         window.delegate = self

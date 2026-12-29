@@ -9,14 +9,15 @@
   <link rel="stylesheet" href="STLITE/stlite.css">
   <style>
     #loading { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; gap: 8px; padding: 24px;
-               font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; background: #fff; color: #1c2127; z-index: 10; }
+               font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; background: #EFE3CF; color: #2A1F18; z-index: 10; }
     #loading p { margin: 0; max-width: 38ch; }
-    #loading .more { color: #5f6b7c; font-size: 13px; }
-    @media (prefers-color-scheme: dark) { #loading { background: #1c2127; color: #f6f7f9; } #loading .more { color: #abb3bf; } }
+    #loading img { margin: 0 auto 8px; }
+    #loading .more { color: #6B5847; font-size: 13px; }
   </style>
 </head>
 <body>
   <div id="loading" role="status">
+    <img src="./icon.png" alt="" width="96" height="96">
     <p><strong>Getting Handwritten Notes ready...</strong></p>
     <p class="more">The first visit takes up to a minute. Your files and handwriting stay on this device.</p>
   </div>

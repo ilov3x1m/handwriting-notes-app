@@ -1,83 +1,181 @@
-/* Layout and spacing. The colours of ordinary widgets come from .streamlit/config.toml.
+/* The look: an old engraving. The colours of ordinary widgets come from .streamlit/config.toml.
    Selectors use the keys given in app.py (.st-key-...) and Streamlit's test ids. Sizes are multiples of 4 px. */
 
+/* "\3c " stands for the character that opens a tag: Streamlit throws away a style sheet that has one before a letter */
+@property --burin { syntax: "\3c length>"; inherits: true; initial-value: 0px; }      /* the engraver's tool: how far the lines are cut open */
+@property --cut { syntax: "\3c length>"; inherits: true; initial-value: 7px; }        /* the corner that is cut off a button */
+@property --first { syntax: "\3c percentage>"; inherits: false; initial-value: 100%; }
+@property --second { syntax: "\3c percentage>"; inherits: false; initial-value: 100%; }
+
 :root {
-  --bar: 48px; --pane-bar: 44px; --side: 24px; --control: 30px;
-  --pane: #FFFFFF; --canvas: #EDEFF2; --line: #DCE0E5; --muted: #5F6B7C; --panel: #F6F7F9; --text: #1C2127; --raised: #FFFFFF; --hover: rgba(143, 153, 168, .15);
-  --paper-shadow: 0 0 0 1px rgba(17, 20, 24, .08), 0 2px 8px rgba(17, 20, 24, .10);
-}
-@media (prefers-color-scheme: dark) {
-  :root { --pane: #1C2127; --canvas: #111418; --line: #383E47; --muted: #ABB3BF; --panel: #181C21; --text: #F6F7F9; --raised: #404854; --paper-shadow: none; }
+  --bar: 60px; --pane-bar: 52px; --side: 32px; --control: 36px;
+  --ease: cubic-bezier(.2, 0, 0, 1);             /* quick at first, then settling */
+  /* an old print: one sheet of beige, ink, and cream for what can be filled in */
+  --canvas: #EFE3CF; --pane: #F9F2E4; --ink: #2A1F18; --text: #2A1F18; --muted: #665342; --hatch: #D8C5A5;
+  --line: rgba(42, 31, 24, .24); --line-strong: rgba(42, 31, 24, .55);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* four corner marks, for the frame, the file box and the pages */
+  --mark: linear-gradient(var(--ink), var(--ink));
+  --corners: var(--mark) 0 0 / 12px 2px, var(--mark) 0 0 / 2px 12px, var(--mark) 100% 0 / 12px 2px, var(--mark) 100% 0 / 2px 12px,
+             var(--mark) 0 100% / 12px 2px, var(--mark) 0 100% / 2px 12px, var(--mark) 100% 100% / 12px 2px, var(--mark) 100% 100% / 2px 12px;
+  color-scheme: light;
 }
 
 /* ---- The window: no page margins; the bar stays, the panes scroll by themselves ---- */
 [data-testid="stHeader"] { display: none; }
 [data-testid="stMainBlockContainer"] { padding: 0; max-width: none; }
-[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] { gap: 0; height: 100vh; }
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] { gap: 0; height: 100vh; background: var(--canvas); }
 [data-testid="stLayoutWrapper"]:has(> .st-key-bar) { flex: none; height: var(--bar); }
 [data-testid="stLayoutWrapper"]:has(> [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] > * > * > :is(.st-key-editor, .st-key-handwriting_list)) {
   flex: 1 1 0; min-height: 0; }
+[data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] > * > * > :is(.st-key-editor, .st-key-handwriting_list)) { height: 100%; min-height: 0; }
 :is(.st-key-editor, .st-key-pages, .st-key-handwriting_list, .st-key-handwriting_new) { height: 100%; gap: 0; }
 [data-testid="stColumn"]:has(:is(.st-key-editor, .st-key-pages, .st-key-handwriting_list, .st-key-handwriting_new)),
 [data-testid="stColumn"]:has(.st-key-editor, .st-key-pages, .st-key-handwriting_list, .st-key-handwriting_new) > [data-testid="stVerticalBlock"],
 [data-testid="stLayoutWrapper"]:has(> :is(.st-key-editor, .st-key-pages, .st-key-handwriting_list, .st-key-handwriting_new)) { height: 100%; }
-[data-testid="stElementContainer"]:has(> [data-testid="stHtml"]) { display: none; }
+[data-testid="stColumn"]:has(> * > * > :is(.st-key-editor, .st-key-handwriting_list)) { border-right: 1px solid var(--line); }
+[data-testid="stElementContainer"]:has(> [data-testid="stHtml"]):not(:has(.mascot, .scene, .ticks)) { display: none; }
 [data-stale="true"] { opacity: 1 !important; }          /* no flicker while the pages are being rewritten */
 
 /* ---- Small parts ---- */
 [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p, [data-testid="stFileUploaderDropzoneInstructions"] * {
   color: var(--muted); opacity: 1; font-size: 13px; }
-button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"] { min-height: var(--control); padding: 3px 10px; }
+[data-testid="stAlert"] { background: var(--pane); border: 1px solid var(--line-strong); }
 [data-testid="stAlert"] p { font-size: 13px; line-height: 1.5; }
-[data-testid="stAlertContainer"] { padding: 8px 12px; min-height: 0; }
+[data-testid="stAlertContainer"] { padding: 10px 14px; min-height: 0; background: none; }
+[data-testid="stPopoverBody"] { border: 1px solid var(--ink); box-shadow: none; background: var(--pane); }
+/* the choice under the pointer is printed the other way round */
+[role="listbox"] [role="option"] { transition: background-color .1s linear, color .1s linear; }
+[role="listbox"] [role="option"]:is(:hover, [data-focused="true"]) { background: var(--ink) !important; &, & * { color: var(--pane) !important; } }
+h1, h2, h3 { letter-spacing: -.01em; line-height: 1.1 !important; }
 
-/* Radio buttons in a row are drawn as one segmented control */
-[data-testid="stRadioGroup"] { gap: 2px; padding: 2px; background: var(--canvas); border-radius: 4px; width: fit-content; }
-[data-testid="stRadioOption"] { padding: 2px 10px; margin: 0; min-height: 26px; border-radius: 3px; cursor: pointer; align-items: center; }
+/* Buttons: a plate with cut corners. Its shape is drawn by ::after (the edge) and ::before (the face), which sink when it
+   is pressed; the button itself stays where it is, so that a press at its edge is never lost. */
+button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"] {
+  --face: var(--pane); --edge: var(--line-strong); --lines: var(--hatch); --burin: 4px;
+  position: relative; isolation: isolate; min-height: var(--control); padding: 3px 14px; border: 0 !important; background: none !important; box-shadow: none !important;
+  color: var(--ink); transition: --burin .14s var(--ease), --cut .09s var(--ease), color .09s linear .03s; }
+:is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"])::before, :is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"])::after {
+  content: ""; position: absolute; inset: 0; z-index: -2; background: var(--edge); pointer-events: none; transition: translate .09s var(--ease);
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut)); }
+:is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"])::before {
+  inset: 1px; z-index: -1; background: repeating-linear-gradient(var(--face) 0 var(--burin), var(--lines) var(--burin) 4px); }
+:is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"]) > * { transition: translate .09s var(--ease); }
+:is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"]):hover:not(:disabled) { --burin: 2.6px; --edge: var(--ink); }
+:is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"]):active:not(:disabled) { --cut: 11px; }
+:is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"]):active:not(:disabled)::before,
+:is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"]):active:not(:disabled)::after,
+:is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"]):active:not(:disabled) > * { translate: 0 1px; }
+:is(button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"]):focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+button[data-testid^="stBaseButton-"]:disabled { opacity: .5; }
+/* The main button is solid ink. Under the pointer the engraver opens it line by line, until only its edge is left. */
+button[data-testid="stBaseButton-primary"] { --face: var(--canvas); --lines: var(--ink); --edge: var(--ink); --burin: 0px; color: var(--pane); }
+button[data-testid="stBaseButton-primary"]:hover:not(:disabled) { --burin: 4px; color: var(--ink); }
+button[data-testid="stBaseButton-primary"]:disabled { color: var(--pane); }
+button[data-testid="stBaseButton-tertiary"] { --face: transparent; --lines: transparent; --edge: transparent !important; text-decoration: underline 1px; text-underline-offset: 5px; }
+button[data-testid="stBaseButton-tertiary"]::after { display: none; }
+
+/* Radio buttons in a row are words with a line under the chosen one; the tabs of the editor look the same */
+[data-testid="stRadioGroup"] { gap: 24px; width: fit-content; }
+[data-testid="stRadioOption"] { padding: 6px 0; margin: 0; min-height: 34px; cursor: pointer; align-items: center; }
 [data-testid="stRadioOption"] > div > div:not([data-testid]) { display: none; }          /* the round dot */
-[data-testid="stRadioOption"] p { font-size: 13px; color: var(--muted); white-space: nowrap; }
-[data-testid="stRadioOption"]:hover { background: var(--hover); }
-[data-testid="stRadioOption"]:has(input:checked) { background: var(--raised); box-shadow: 0 1px 2px rgba(17, 20, 24, .15); }
-[data-testid="stRadioOption"]:has(input:checked) p { color: inherit; font-weight: 500; }
-[data-testid="stRadioOption"]:has(input:focus-visible) { outline: 2px solid #4C90F0; outline-offset: 1px; }
+[data-testid="stRadioOption"] p { font-size: 14px; color: var(--muted); white-space: nowrap; }
+[data-testid="stRadioOption"], .st-key-editor [role="tab"] { background: linear-gradient(var(--ink), var(--ink)) left bottom / 0 2px no-repeat; transition: background-size .16s var(--ease); }
+[data-testid="stRadioOption"]:has(input:checked), .st-key-editor [role="tab"][aria-selected="true"] { background-size: 100% 2px; }
+[data-testid="stRadioOption"]:hover:not(:has(input:checked)), .st-key-editor [role="tab"]:hover:not([aria-selected="true"]) { background-size: 100% 1px; }
+[data-testid="stRadioOption"]:has(input:checked) p { color: var(--ink); font-weight: 600; }
+[data-testid="stRadioOption"]:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 4px; }
 
 /* ---- Bar ---- */
-.st-key-bar { padding: 0 12px; gap: 8px; border-bottom: 1px solid var(--line); flex-wrap: nowrap; background: var(--pane); }
+.st-key-bar { padding: 0 var(--side); gap: 10px; flex-wrap: nowrap; position: relative; z-index: 2; }
+[data-testid="stMainBlockContainer"] > *:not(:has(.st-key-start)) > * > .st-key-bar { border-bottom: 1px solid var(--line); }
 .st-key-bar [data-testid="stSelectbox"] [role="group"] { height: var(--control); min-height: var(--control); }
-.st-key-bar .st-key-document button { border-color: transparent; background: none; font-weight: 600; max-width: 280px; }
+.st-key-bar { & .st-key-document button, & .st-key-new_notes button { --face: var(--canvas); --edge: transparent; --lines: var(--hatch); } }
+.st-key-bar .st-key-document button { font-weight: 600; max-width: 280px; margin-left: 14px; }
 .st-key-bar .st-key-document button p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-key-bar .st-key-document button:hover, .st-key-new_notes button:hover { background: var(--hover); }
-.st-key-bar .st-key-new_notes button { border-color: transparent; background: none; }
 
-/* One-line strips: a question about losing work (under the bar), and notices about the text that was read */
-.st-key-question { padding: 8px 12px 8px 24px; background: rgba(200, 118, 25, .12); border-bottom: 1px solid var(--line); }
-.st-key-notices { padding: 6px 6px 6px 12px; gap: 4px; background: rgba(200, 118, 25, .12); border-radius: 4px; flex-wrap: nowrap; }
-.st-key-question button[data-testid="stBaseButton-primary"] { background: #CD4246; border-color: #CD4246; }        /* this one throws work away */
-.st-key-question button[data-testid="stBaseButton-primary"]:hover { background: #AC2F33; }
+/* One-line strips: a question about losing work is printed the other way round, light on ink; notices about the text that was read */
+.st-key-question { padding: 10px var(--side); background: var(--ink); }
+.st-key-question p { color: var(--pane); }
+body:has(.st-key-question) [data-testid="stTooltipContent"] { display: none; }        /* it would cover the question */
+.st-key-question button { --face: var(--ink); --lines: #59473A; --edge: var(--pane) !important; color: var(--pane); }
+.st-key-question button[data-testid="stBaseButton-primary"] { --face: var(--ink); --lines: var(--pane); }
+.st-key-question button[data-testid="stBaseButton-primary"] p { color: var(--ink); transition: color .09s linear .03s; }
+.st-key-question button[data-testid="stBaseButton-primary"]:hover p { color: var(--pane); }
+.st-key-notices { padding: 6px 6px 6px 14px; gap: 4px; background: var(--pane); border: 1px solid var(--line-strong); flex-wrap: nowrap; }
 .st-key-notices p, .st-key-question p { font-size: 13px; line-height: 1.5; }
 [data-testid="stMainBlockContainer"] > * > [data-testid="stElementContainer"]:has([data-testid="stAlert"]) { padding: 8px 12px 0; }
 
-/* ---- Start screen ---- */
-.st-key-start { width: min(560px, 100% - 48px); margin: 16vh auto 0; gap: 20px; }
-.st-key-start [data-testid="stFileUploaderDropzone"] > * { flex: none; }
-.st-key-start [data-testid="stFileUploaderDropzone"] { min-height: 168px; flex-direction: column; justify-content: center; align-items: center; border: 1px dashed #8F99A8; }
-.st-key-start [data-testid="stFileUploaderDropzone"]:hover { border-color: #2D72D2; background: rgba(45, 114, 210, .06); }
+/* ---- Stealth, the little jet. Its drawings are mascot/*.svg, which app.py turns into the --mascot- variables ---- */
+.mascot { position: relative; width: 100px; height: 100px; }          /* 25 squares: every size is a multiple of that, to keep them sharp */
+.mascot::before, .mascot::after { content: ""; position: absolute; inset: 0; background: var(--mascot-rest) center / contain no-repeat; }
+.mascot::after { background-image: var(--mascot-blink); opacity: 0; }
+.mascot-writing::before, .st-key-pages:has(.mascot-writing) .st-key-blank_page .mascot::before { background-image: var(--mascot-writing); }
+.mascot-writing::after, .st-key-pages:has(.mascot-writing) .st-key-blank_page .mascot::after { background-image: var(--mascot-scribble); opacity: 1; animation: ink .72s linear 6; }
+.mascot-done::after { background-image: var(--mascot-scribble); }
+.mascot-happy::before, .mascot-cheers .st-key-page_bar .mascot::before { background-image: var(--mascot-happy); }
+.mascot-oops::before { background-image: var(--mascot-oops); }
+.st-key-page_bar .mascot { width: 50px; height: 50px; }
+.st-key-pages:has(.st-key-blank_page) .st-key-page_bar .mascot { display: none; }          /* one at a time: it is on the empty page */
+.st-key-blank_page .mascot { width: 125px; height: 125px; }
 
-/* Ink is stored as black on nothing; on a dark window it turns light */
+/* ---- Start screen: words on the left, the engraving behind them on the right ---- */
+.st-key-start { position: relative; min-height: calc(100vh - var(--bar)); padding: 24px calc(var(--side) + 16px) 48px; gap: 20px; justify-content: center; align-items: flex-start; }
+.st-key-start > *:not(:has(.scene)) { position: relative; z-index: 1; width: min(440px, 100%); }
+.st-key-start > *:has(.scene) { position: absolute; inset: calc(-1 * var(--bar)) 0 0; }      /* also behind the bar */
+.st-key-start > *:has(.scene) > *, .scene { height: 100%; }
+.scene { position: relative; overflow: hidden; container-type: size; }
+.scene::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--canvas) 430px, transparent 510px); pointer-events: none; }      /* quiet behind the words */
+.scene-picture { position: absolute; right: 0; bottom: 0; width: min(100cqh * 1500 / 1300, 100cqw - 356px); aspect-ratio: 1500 / 1300; }
+.scene-ink { position: absolute; inset: 0; background: var(--mascot-scene-ink) center / 100% 100%; }
+.scene-ink::after { content: ""; position: absolute; inset: 0 0 auto; height: 14%; background: linear-gradient(var(--canvas), transparent); }
+/* What can be looked at: the middle and the size of its frame, in hundredths of the picture. A frame stays where it is and
+   only fades, which costs next to nothing; one that follows the mouse has to be laid out and painted again at every move. */
+.sight { --x: 24.8; --y: 33; --w: 21; --h: 24; }
+.sight.papers { --x: 82.4; --y: 18.2; --w: 25; --h: 26; }
+.sight.paper-left { --x: 42.7; --y: 13.9; --w: 13; --h: 15; }
+.sight.paper-right { --x: 92.2; --y: 40; --w: 14.8; --h: 20; }
+.sight.trail { --x: 33; --y: 81; --w: 31; --h: 17; }
+.sight.jet { --x: 63.7; --y: 37.6; --w: 24; --h: 20; }
+.sight > i, .lens { position: absolute; left: calc((var(--x) - var(--w) / 2) * 1%); top: calc((var(--y) - var(--h) / 2) * 1%); width: calc(var(--w) * 1%); height: calc(var(--h) * 1%); }
+.sight > i { z-index: 1; cursor: crosshair; }          /* the place that answers to the mouse */
+.sight.jet > i { z-index: 0; left: 33%; top: 24%; width: 52%; height: 42%; }          /* all of the jet, under the papers beside it */
+.lens, .scene-note { opacity: 0; transition: opacity .12s linear; pointer-events: none; }
+:is(.sight:hover, .sight.jet) > :is(.lens, .scene-note) { opacity: 1; }
+.sight:hover ~ .sight.jet > :is(.lens, .scene-note) { opacity: 0; }
+/* The frame: corner marks, a name above, a reading below, and the painting inside */
+.lens { background: var(--mascot-scene) no-repeat; background-size: calc(10000% / var(--w)) calc(10000% / var(--h));
+  background-position: calc((var(--x) - var(--w) / 2) / (100 - var(--w)) * 100%) calc((var(--y) - var(--h) / 2) / (100 - var(--h)) * 100%); }
+.lens::after { content: ""; position: absolute; inset: -1px; border: 1px solid var(--line-strong); background: var(--corners); background-origin: border-box; background-repeat: no-repeat; }
+.lens-tag, .lens-readout { position: absolute; left: -1px; padding: 2px 6px; font: 400 11px/15px var(--mono); white-space: pre; }
+.lens-tag { bottom: calc(100% + 5px); background: var(--ink); color: var(--pane); }
+.lens-readout { top: calc(100% + 5px); background: var(--canvas); color: var(--ink); }
+.scene-note { position: absolute; left: 57%; top: 72%; margin: 0; width: 190px; padding: 8px 12px 10px; background: var(--ink); color: var(--pane);
+  font-size: 13px; line-height: 1.45; text-wrap: balance; }          /* always in the same place: below the jet, beside its trail */
+
+.st-key-start > [data-testid="stElementContainer"]:has(> .stButton) { width: fit-content; }
+
+/* The file box is a frame too: its label is the name above it */
+.st-key-start [data-testid="stFileUploader"] label { width: fit-content; min-height: 0; margin-bottom: 5px; padding: 2px 6px; background: var(--ink); }
+.st-key-start [data-testid="stFileUploader"] label p { font: 400 11px/15px var(--mono); color: var(--pane); }
+.st-key-start [data-testid="stFileUploaderDropzone"] > * { flex: none; }
+.st-key-start [data-testid="stFileUploaderDropzone"] { min-height: 150px; flex-direction: column; justify-content: center; align-items: center; border: 1px solid var(--line-strong);
+  background: var(--corners), repeating-linear-gradient(var(--pane) 0 var(--burin), var(--hatch) var(--burin) 4px); background-origin: border-box; background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
+  --burin: 4px; transition: --burin .14s var(--ease); }
+.st-key-start [data-testid="stFileUploaderDropzone"]:hover { --burin: 3px; }
+.st-key-start [data-testid="stFileUploaderDropzoneInstructions"] * { font: 400 11px/16px var(--mono); }
+
 [class*="st-key-ink_"] { overflow: visible; }
 [class*="st-key-ink_"] img { display: block; max-width: 100%; }
-@media (prefers-color-scheme: dark) { [class*="st-key-ink_"] img { filter: invert(.95); } }
 
 /* ---- Editor (left) ---- */
-.st-key-editor { background: var(--pane); }
 .st-key-editor > [data-testid="stTabs"], .st-key-editor > *:has(> [data-testid="stTabs"]) { height: 100%; }
 .st-key-editor [data-testid="stTabs"], .st-key-editor [data-testid="stTabs"] > div { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
-.st-key-editor [role="tablist"] { flex: none; height: var(--pane-bar); padding: 0 var(--side); gap: 20px; }
-.st-key-editor [role="tab"] { height: var(--pane-bar); }
-.st-key-editor [role="tab"][aria-selected="true"] { box-shadow: inset 0 -2px 0 #2D72D2; }
+.st-key-editor [role="tablist"] { flex: none; height: var(--pane-bar); padding: 8px var(--side) 0; gap: 24px; border: 0; }
+.st-key-editor [role="tab"] { height: 34px; }
 .st-key-editor .react-aria-SelectionIndicator { display: none; }          /* the sliding line sometimes stops half way */
 .st-key-editor [role="tab"] p { color: var(--muted); }
-.st-key-editor [role="tab"][aria-selected="true"] p { color: var(--text); font-weight: 500; }
+.st-key-editor [role="tab"][aria-selected="true"] p { color: var(--text); font-weight: 600; }
 .st-key-editor [data-testid="stTabPanel"][class]:not([hidden]) { flex: 1 1 0; min-height: 0; padding: 0; overflow: auto; }
 .st-key-editor [data-testid="stTabPanel"]:has(.st-key-notes_text) > [data-testid="stVerticalBlock"] { height: 100%; gap: 8px; }
 .st-key-editor [data-testid="stTabPanel"] > [data-testid="stVerticalBlock"] > *:not(.st-key-notes_text) { width: auto; margin: 0 var(--side); }
@@ -90,49 +188,108 @@ button[data-testid^="stBaseButton-"], [data-testid="stPopoverButton"] { min-heig
 .st-key-notes_text [data-testid="InputInstructions"] { display: none; }
 
 /* ---- Pages (right) ---- */
-.st-key-pages { background: var(--canvas); border-left: 1px solid var(--line); overflow: auto; }
+.st-key-pages { overflow: auto; }
 [data-testid="stLayoutWrapper"]:has(> .st-key-page_bar) { flex: none; height: var(--pane-bar); }
-.st-key-page_bar { padding: 0 12px 0 20px; }
+.st-key-page_bar { padding: 0 20px; }
+.st-key-page_bar > * > * > [data-testid="stCaptionContainer"] p, .st-key-page_bar > [data-testid="stElementContainer"] [data-testid="stCaptionContainer"] p {
+  width: fit-content; padding: 2px 6px; background: var(--ink); color: var(--pane); font: 400 11px/15px var(--mono); }
+.ticks { display: flex; align-items: flex-end; gap: 6px; height: 14px; margin-right: 8px; }
+.ticks i { width: 1px; height: 6px; background: var(--line-strong); transition: height .24s var(--ease); }
+.ticks .here { width: 2px; height: 14px; background: var(--ink); }
 .st-key-pages > *:not(:has(.st-key-page_bar, .st-key-blank_page, .st-key-paper, .st-key-paper_old)) { padding: 0 20px 12px; }
 .st-key-pager { gap: 4px; }
-.st-key-pager button { border-color: transparent; background: none; padding: 3px 6px; }
-.st-key-pager button:hover:not(:disabled) { background: var(--hover); }
+.st-key-pager button { --face: var(--canvas); --edge: transparent; padding: 3px 6px; }
 .st-key-pager button [data-testid="stMarkdownContainer"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .st-key-preview_page input { text-align: center; padding: 2px 4px; height: 26px; min-height: 0; font-size: 13px; }
 .st-key-preview_page [data-testid="stNumberInputContainer"] { height: 28px; min-height: 0; }
 :is(.st-key-paper, .st-key-paper_old) { padding: 4px 20px 20px; }
 :is(.st-key-paper, .st-key-paper_old) [data-testid="stFullScreenFrame"] { display: flex; justify-content: center; }
-:is(.st-key-paper, .st-key-paper_old) img { display: block; margin: 0 auto !important; width: auto !important; max-width: 100%; border-radius: 2px;
-  max-height: calc(100vh - var(--bar) - var(--pane-bar) - 24px); box-shadow: var(--paper-shadow); }
+:is(.st-key-paper, .st-key-paper_old) img { display: block; margin: 0 auto !important; width: auto !important; max-width: 100%; border-radius: 0;
+  max-height: calc(100vh - var(--bar) - var(--pane-bar) - 24px); padding: 8px; background: var(--corners); background-repeat: no-repeat; }
 .st-key-paper_old img { opacity: .45; }
 [data-testid="stLayoutWrapper"]:has(> .st-key-blank_page) { align-items: center; padding-top: 4px; }
 .st-key-blank_page { flex: none; aspect-ratio: 447 / 596; height: min(calc(100vh - var(--bar) - var(--pane-bar) - 24px), 860px); width: auto;
-  align-items: center; justify-content: center; border: 1px dashed #ABB3BF; border-radius: 2px; }
+  align-items: center; justify-content: center; background: var(--corners); background-repeat: no-repeat; }
 .st-key-blank_page p { text-align: center; }
 
 /* ---- Handwriting screen ---- */
-.st-key-handwriting_list { padding: 32px 40px; overflow: auto; }
+.st-key-handwriting_list { padding: 40px calc(var(--side) + 16px); overflow: auto; }
 .st-key-handwriting_list > [data-testid="stElementContainer"]:first-child { margin-bottom: 8px; }
-.st-key-handwriting_new { padding: 32px 32px 48px; overflow: auto; gap: 12px; border-left: 1px solid var(--line); background: var(--panel); }
+.st-key-handwriting_new { padding: 40px var(--side) 48px; overflow: auto; gap: 12px; }
 [class*="st-key-profile_"][data-testid="stHorizontalBlock"] { min-height: 64px; padding: 8px 0; border-bottom: 1px solid var(--line); flex-wrap: nowrap; }
 [class*="st-key-profile_"] img { max-height: 36px; width: auto !important; }
 
 /* ---- Narrow windows: the bar takes two rows; below 640 px Streamlit puts one pane under the other ---- */
 @media (max-width: 860px) {
   [data-testid="stLayoutWrapper"]:has(> .st-key-bar) { height: auto; }
-  .st-key-bar { flex-wrap: wrap; padding: 8px 12px; }
+  .st-key-bar { flex-wrap: wrap; padding: 10px 20px; }
+  :root { --side: 20px; }
 }
 @media (max-width: 640px) {
-  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] { height: auto; }
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] { height: auto; min-height: 100vh; }
   /* on the handwriting screen each pane is as tall as what is in it, so the steps follow directly under the list */
   :is(.st-key-handwriting_list, .st-key-handwriting_new),
   [data-testid="stColumn"]:has(:is(.st-key-handwriting_list, .st-key-handwriting_new)),
   [data-testid="stColumn"]:has(.st-key-handwriting_list, .st-key-handwriting_new) > [data-testid="stVerticalBlock"],
   [data-testid="stLayoutWrapper"]:has(> :is(.st-key-handwriting_list, .st-key-handwriting_new)) { height: auto; }
   .st-key-notes_text { min-height: 320px; }
-  .st-key-pages, .st-key-handwriting_new { border-left: 0; border-top: 1px solid var(--line); }
+  [data-testid="stColumn"]:has(> * > * > :is(.st-key-editor, .st-key-handwriting_list)) { border-right: 0; border-bottom: 1px solid var(--line); }
+  .ticks { display: none; }
   .st-key-handwriting_list { padding: 24px; }
 }
+
+/* Narrow or upright: the engraving is a strip above the words, and runs out below */
+@media (max-width: 900px), (max-aspect-ratio: 1/1) {
+  .st-key-start { min-height: 0; padding: 0 var(--side) 32px; justify-content: flex-start; }
+  .st-key-start > *:has(.scene) { position: relative; inset: auto; width: 100vw; max-width: none; height: max(250px, min(40vh, 70vw)); margin: 0 calc(-1 * var(--side)); }
+  .scene { mask: linear-gradient(transparent, #000 12% 75%, transparent); }
+  .scene::after, .scene-note { display: none; }
+  .scene-picture { width: max(100cqw, 100cqh * 1500 / 1300); bottom: auto; top: 50%; translate: 0 -50%; }
+}
+
+/* ---- Animations: in the manner of an engraver. Short, and only as an answer to something the person did ---- */
+/* cut open line by line: the big picture, and a page when it first appears or is turned. The lines are a mask that is only
+   there while it moves: a mask that stays makes every later change on top of it expensive */
+@property --cut-open { syntax: "\3c length>"; inherits: false; initial-value: 4px; }
+.scene-ink { animation: engrave .5s var(--ease); }
+.st-key-leaf_odd img { animation: engrave .24s var(--ease); }
+.st-key-leaf_even img { animation: engrave-again .24s var(--ease); }
+/* the headline is written, one line after the other */
+.st-key-start [class*="st-key-ink_"] img { mask: linear-gradient(#000 0 0) 0 0 / var(--first) 52% no-repeat, linear-gradient(#000 0 0) 0 100% / var(--second) 48% no-repeat;
+  animation: write-first .45s .1s var(--write) backwards, write-second .5s .55s var(--write) backwards; --write: cubic-bezier(.4, .1, .5, 1); }
+.st-key-start > *:not(:has(.scene, [class*="st-key-ink_"])), .st-key-editor, .st-key-handwriting_list, .st-key-handwriting_new { animation: appear .12s linear; }
+.st-key-question { animation: unroll .2s var(--ease); }
+.st-key-notices, [data-testid="stAlert"] { animation: drop .2s var(--ease); }
+[data-testid="stPopoverBody"] { animation: drop .16s var(--ease); }
+/* the number of pages rolls in when the pages are new */
+.st-key-page_bar [data-testid="stCaptionContainer"] { overflow: hidden; }
+.st-key-page_bar:has(.mascot-done) > * > * > [data-testid="stCaptionContainer"] p, .st-key-page_bar:has(.mascot-done) > [data-testid="stElementContainer"] [data-testid="stCaptionContainer"] p { animation: roll .3s var(--ease); }
+:is(.st-key-paper, .st-key-paper_old) img { transition: opacity .12s; }
+@keyframes engrave { from { --cut-open: 0px; mask-image: repeating-linear-gradient(#000 0 var(--cut-open), transparent var(--cut-open) 4px); } to { --cut-open: 4px; mask-image: repeating-linear-gradient(#000 0 var(--cut-open), transparent var(--cut-open) 4px); } }
+@keyframes engrave-again { from { --cut-open: 0px; mask-image: repeating-linear-gradient(#000 0 var(--cut-open), transparent var(--cut-open) 4px); } to { --cut-open: 4px; mask-image: repeating-linear-gradient(#000 0 var(--cut-open), transparent var(--cut-open) 4px); } }
+@keyframes write-first { from { --first: 0%; } }
+@keyframes write-second { from { --second: 0%; } }
+@keyframes appear { from { opacity: 0; } }
+@keyframes drop { from { opacity: 0; translate: 0 -6px; } }
+@keyframes unroll { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+@keyframes roll { from { translate: 0 100%; } }
+/* Stealth: nothing goes on for longer than five seconds */
+.mascot-rest::after { animation: blink 2.6s 1s 2; }
+.mascot-writing, .st-key-pages:has(.mascot-writing) .st-key-blank_page .mascot { animation: sway .36s ease-in-out 12 alternate; }
+/* Most pages are written in a blink: Stealth finishes its line after they appear, or it would only twitch */
+.mascot-done { animation: sway .36s ease-in-out 2 alternate; }
+.mascot-done::before { animation: finish .8s; }
+.mascot-done::after { animation: ink .72s linear, vanish .8s; }
+.mascot-happy, .mascot-cheers .st-key-page_bar .mascot { animation: hop .5s var(--ease) 2; }
+.mascot-oops { animation: shake .4s ease-in-out; }
+@keyframes blink { 45%, 50% { opacity: 0; } 46%, 49% { opacity: 1; } }
+@keyframes sway { from { translate: -4% 0; } to { translate: 4% 0; } }
+@keyframes ink { from { clip-path: inset(0 0 40% 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes finish { 0%, 85% { background-image: var(--mascot-writing); } }
+@keyframes vanish { 0%, 85% { opacity: 1; } }
+@keyframes hop { 45% { translate: 0 -16%; } }
+@keyframes shake { 25% { translate: -5% 0; } 50% { translate: 4% 0; } 75% { translate: -2% 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* Safari on iPhone and iPad zooms into any box whose text is smaller than this, and stays zoomed in. */
 @media (pointer: coarse) { input, textarea { font-size: 16px !important; } }

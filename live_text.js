@@ -31,12 +31,21 @@
     box.dispatchEvent(new Event("input", { bubbles: true }));
   }, 250);
 
+  // Stealth takes off when the pages are saved (style.css).
+  let cheering;
+  const cheer = () => {
+    document.body.classList.add("mascot-cheers");
+    clearTimeout(cheering);
+    cheering = setTimeout(() => document.body.classList.remove("mascot-cheers"), 1800);
+  };
+
   // Clicking Download right after typing must not save a PDF without the last words: wait for the pages first.
   let let_through = false;
   document.addEventListener("click", event => {
     const button = event.target.closest?.(".st-key-download button");
     const box = editor();
-    if (!button || !box || let_through || box.value === written()) return;
+    if (!button) return;
+    if (!box || let_through || box.value === written()) return cheer();
     event.preventDefault();
     event.stopImmediatePropagation();
     clearTimeout(timer);

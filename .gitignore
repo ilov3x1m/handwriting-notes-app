@@ -57,6 +57,14 @@
 !/templates/v1/
 !/templates/v2/
 
+# Stealth, the little jet: its drawings
+!/mascot/
+/mascot/*
+!/mascot/*.svg
+!/mascot/*.webp
+!/mascot/engrave.py
+!/mascot/stealth.py
+
 # Streamlit settings (localhost only, upload limit, theme)
 !/.streamlit/
 /.streamlit/*

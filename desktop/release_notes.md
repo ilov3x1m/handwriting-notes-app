@@ -1,5 +1,14 @@
 Turn slides, PDFs and typed text into notes in your own handwriting. Free and open source.
 
+**New in 1.2**
+
+- A new look: beige paper, black ink and an engraved start screen. It greets you in your own handwriting.
+- Meet Stealth, a little black jet that writes your pages and takes off when you download them.
+- Everything reacts faster: a new screen settles in about 0.2 seconds.
+- Updating? Install 1.2 over the old version. The handwriting you added stays.
+
+**Which file do I need?**
+
 | Your computer | Download |
 |---|---|
 | Windows 10 or 11 | `Handwritten-Notes-Windows.exe` |

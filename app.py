@@ -10,6 +10,7 @@ The look is in style.css (layout, spacing) and .streamlit/config.toml (colours, 
 pages follow the text while it is being typed.
 """
 
+import base64
 import hashlib
 import html
 import inspect
@@ -25,7 +26,22 @@ import images as image_tools
 
 HERE = Path(__file__).resolve().parent
 st.set_page_config(page_title="Handwritten Notes", page_icon=str(HERE / "icon.png"), layout="wide")
-st.html(f"<style>{(HERE / 'style.css').read_text(encoding='utf-8')}</style>")
+
+
+@st.cache_data(show_spinner=False)
+def mascot_pictures():
+    """The drawings of Stealth, the little jet (mascot/*.svg), as CSS variables. style.css shows and moves them.
+
+    Files and not drawings in the page itself, because Streamlit takes those out."""
+    files = {**{name: f"{name}.svg" for name in ("rest", "blink", "writing", "scribble", "happy", "oops")},
+             "scene": "scene.webp", "scene-ink": "scene_ink.webp"}
+    def picture(file):
+        kind = "svg+xml" if file.endswith(".svg") else "webp"
+        return f'url("data:image/{kind};base64,{base64.b64encode((HERE / "mascot" / file).read_bytes()).decode()}")'
+    return ":root {" + "".join(f"--mascot-{name}: {picture(file)};" for name, file in files.items()) + "}"
+
+
+st.html(f"<style>{mascot_pictures()}{(HERE / 'style.css').read_text(encoding='utf-8')}</style>")
 
 PAGE_NOTES = "Notes"
 PAGE_PROFILE = "Handwriting"
@@ -70,13 +86,37 @@ def cached_sample(name, text, signature):
         return None
 
 
-def show_sample(name, text):
-    """Draw a few words in this handwriting. The ink follows the light or dark theme (see style.css)."""
+def show_sample(name, text, larger=1):
+    """Draw a few words in this handwriting. The picture is ink on nothing."""
     sample = cached_sample(name, text, core.profile_signature())
     if sample:
         # The height keeps its place free: a picture that arrives late would push the buttons away from under a press
-        with st.container(key=f"ink_{name}", height=sample["height"], border=False):
-            st.image(sample["png"], width=sample["width"], alt=f"{text} (in the handwriting {name})")
+        with st.container(key=f"ink_{name}", height=round(sample["height"] * larger), border=False):
+            st.image(sample["png"], width=round(sample["width"] * larger),
+                     alt=f"{' '.join(text.split())} (in the handwriting {name})")
+
+
+def mascot(mood, place=st):
+    """Draw Stealth: rest, writing, done (writing), happy or oops. Only decoration: the words beside it say the same."""
+    place.html(f'<div class="mascot mascot-{mood}" aria-hidden="true"></div>', width="content")
+
+
+# What can be looked at in the engraving: its class in style.css (where it is), the words on its frame, and a note.
+# Stealth comes last: its frame is the one that shows while the mouse is on nothing else.
+SIGHTS = [("cookie", "cookie.png", "10 chips", "Your files stay on this device. So do the crumbs."),
+          ("papers", "notes.pdf", "ready to print", "Slides go in, handwritten pages come out."),
+          ("paper-left", "slides.pptx", "going in", ""),
+          ("paper-right", "page 2", "ink is dry", ""),
+          ("trail", "trail", "still writing", "Even the trail is handwriting."),
+          ("jet", "stealth", "writing", "Stealth writes every page in your own handwriting.")]
+
+
+def scene():
+    """The engraving beside the start screen (mascot/engrave.py). A frame on the thing under the mouse shows the
+    painting under the lines. Only decoration, and only style.css: a script that follows the mouse made it lag."""
+    sights = "".join(f'<div class="sight {name}"><i></i><div class="lens"><b class="lens-tag">{tag}</b><b class="lens-readout">{readout}</b></div>'
+                     + (f'<p class="scene-note">{note}</p>' if note else "") + "</div>" for name, tag, readout, note in SIGHTS)
+    st.html(f'<div class="scene" aria-hidden="true"><div class="scene-picture"><div class="scene-ink"></div>{sights}</div></div>')
 
 
 def start_state():
@@ -266,15 +306,18 @@ def open_page(page):
 
 def start_screen(ready):
     with st.container(key="start"):
+        scene()
         if not ready:
-            st.subheader("Add your handwriting first")
+            st.subheader("Add your handwriting first", anchor=False)
             st.write("There is no handwriting to write with yet. Fill in a short template once, and every page after that "
                      "is written in your hand.")
             st.button("Add my handwriting", type="primary", on_click=open_page, args=(PAGE_PROFILE,))
             return
-        show_sample(st.session_state["profile_choice"], "New notes")
+        show_sample(st.session_state["profile_choice"], "What are we\nwriting today?", larger=1.8)
         upload = file_chooser("PowerPoint or PDF")
         handle_upload(upload)
+        if st.session_state["read_error"]:
+            mascot("oops")
         show_read_error()
         with st.container(key="start_more", horizontal=True, vertical_alignment="bottom"):
             st.button("Write my own text", icon=":material/edit:", on_click=start_own_text)
@@ -373,9 +416,10 @@ def page_view(download, profile, text, verdict):
     state = st.session_state
     wanted = (profile, state["seed"], core.document_fingerprint(text, state["images"], current_layout()))
     with st.container(key="page_bar", horizontal=True, vertical_alignment="center"):
-        status = st.empty()
+        face, status = st.empty(), st.empty()
         st.space("stretch")
         pager = st.container(key="pager", horizontal=True, vertical_alignment="center", width="content")
+    mood = "rest"
     failed = state["pages_error"] and state["pages_error"][0] == wanted
     if verdict["ok"] and pages_key(state["result"]) != wanted and not failed:
         download.button("Download PDF", icon=":material/download:", type="primary", disabled=True, key="download_wait")
@@ -383,11 +427,14 @@ def page_view(download, profile, text, verdict):
         if waits:
             status.button("Update pages", type="primary", key="update_pages")
         if not waits or state.get("update_pages"):
+            mascot("writing", face)
             status.caption("Writing...")
             make_pages(profile, text, wanted)
+            mood = "done"
 
     result = state["result"]
     up_to_date = verdict["ok"] and pages_key(result) == wanted
+    mascot("oops" if state["pages_error"] and state["pages_error"][0] == wanted else mood, face)
     if up_to_date:
         pictures = f", {count_of(result['images'], 'picture')}" if result.get("images") else ""
         status.caption(count_of(result["page_count"], "page") + pictures)
@@ -407,6 +454,7 @@ def page_view(download, profile, text, verdict):
             status.caption("Out of date")
     if not result or not text.strip():
         with st.container(key="blank_page"):
+            mascot("rest")
             st.caption("Your handwritten pages appear here.")
         return
 
@@ -415,12 +463,16 @@ def page_view(download, profile, text, verdict):
     for message in result["warnings"]:
         if message not in verdict["warnings"]:               # those are already shown under the text
             st.caption(message)
-    with st.container(key="paper" if up_to_date else "paper_old"):
+    # Two names in turn: a new name starts the animation of a page that is turned (style.css)
+    with st.container(key="paper" if up_to_date else "paper_old"), st.container(key=f"leaf_{'odd' if page % 2 else 'even'}"):
         st.image(cached_preview("-".join(map(str, pages_key(result))), page - 1, result["pdf"]), width="stretch",
                  alt=f"Page {page} of {count} of your handwritten notes")
     if count == 1:
         return
     with pager:
+        if count <= config.APP_MAX_TICKS:                    # a small ruler: one mark for every page
+            st.html('<div class="ticks" aria-hidden="true">'
+                    + "".join(f"<i{' class=here' if n == page else ''}></i>" for n in range(1, count + 1)) + "</div>", width="content")
         st.button("Previous page", icon=":material/chevron_left:", key="previous", on_click=turn_page, args=(-1, count), disabled=page == 1)
         st.number_input("Page", min_value=1, max_value=count, step=1, key="preview_page", **KEPT, label_visibility="collapsed", width=48)
         st.caption(f"of {count}", width="content")
@@ -717,6 +769,7 @@ def create(name, chosen):
 
 def show_created(created):
     if not core.check_profile(core.profile_directory(created["name"])):
+        mascot("happy")
         st.success(f"The handwriting **{created['name']}** is ready.")
         st.button("Write notes with it", type="primary", on_click=use_profile, args=(created["name"],))
     st.button("Add another", on_click=st.session_state.update, kwargs={"created": None})

@@ -11,42 +11,27 @@ gatherUsageStats = false
 # Hide the "Deploy" button: this app runs on your computer only.
 toolbarMode = "minimal"
 
-# Theme: neutral greys and one blue, on the scale of Palantir's open-source Blueprint design system
-# (4 px corners, 14 px text, thin borders). Colour is kept for actions and problems. The app follows the
-# light/dark setting of the computer. Spacing and layout are in style.css.
+# Theme: an old print. One beige sheet, black-brown ink, cream for boxes, straight edges and headings in a book face.
+# The same on every computer, also one in dark mode. Everything else about the look is in style.css.
 [theme]
 base = "light"
 font = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
 codeFont = "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace"
 baseFontSize = 14
-baseRadius = "4px"
-buttonRadius = "4px"
-headingFontWeights = [600, 600, 600, 600, 600, 600]
-headingFontSizes = ["1.6rem", "1.4rem", "1.15rem", "1rem", "1rem", "1rem"]
+baseRadius = "0px"
+buttonRadius = "0px"
+headingFont = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', 'URW Palladio L', Georgia, serif"
+headingFontWeights = [500, 500, 500, 600, 600, 600]
+headingFontSizes = ["2.6rem", "2.3rem", "2.1rem", "1.3rem", "1.2rem", "1rem"]
 showWidgetBorder = true
-
-[theme.light]
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F6F7F9"
-textColor = "#1C2127"
-primaryColor = "#2D72D2"
-linkColor = "#215DB0"
-borderColor = "#DCE0E5"
-orangeColor = "#935610"
-yellowColor = "#935610"
-greenColor = "#1C6E42"
-redColor = "#AC2F33"
-blueColor = "#215DB0"
-
-[theme.dark]
-backgroundColor = "#1C2127"
-secondaryBackgroundColor = "#252A31"
-textColor = "#F6F7F9"
-primaryColor = "#2D72D2"
-linkColor = "#8ABBFF"
-borderColor = "#383E47"
-orangeColor = "#FBB360"
-yellowColor = "#FBB360"
-greenColor = "#72CA9B"
-redColor = "#FA999C"
-blueColor = "#8ABBFF"
+backgroundColor = "#EFE3CF"
+secondaryBackgroundColor = "#F9F2E4"
+textColor = "#2A1F18"
+primaryColor = "#2A1F18"
+linkColor = "#2A1F18"
+borderColor = "#B9A488"
+orangeColor = "#8A4B12"
+yellowColor = "#8A4B12"
+greenColor = "#4A6427"
+redColor = "#A23526"
+blueColor = "#5A4030"

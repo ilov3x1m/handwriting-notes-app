@@ -1,3 +1,5 @@
+<img src="icon.png" alt="The app icon: Stealth, a little black jet with two white eyes" width="96" height="96">
+
 # Handwriting Notes App
 
 Turns PowerPoint slides, PDFs and typed text into notes in **your own handwriting**.
@@ -22,6 +24,14 @@ On a **Chromebook, iPad or Android tablet**, or a school computer that blocks do
 
 **You do not need a reMarkable.** Any tablet, iPad or touchscreen laptop where you can write on a PDF with a pen works. Just save the PDF at its **original size**.
 
+## What it looks like
+
+![The start screen: a headline in handwriting, a box for slides and PDFs, and Stealth, the little black jet, in an engraved sky](docs/images/app_start.webp)
+
+![Typed notes on the left, and the same notes on a ruled page in handwriting on the right](docs/images/app_notes.webp)
+
+The handwriting in these pictures is an example. The app writes in yours.
+
 ## Why I made it
 
 I was spending hours copying long slide decks by hand, and I wanted that time back to write notes in my own words, which is how I actually learn a subject.
@@ -38,10 +48,10 @@ The idea, the template approach and the decisions about what the app should do a
 |---|---|
 | **Python** | Nearly everything: reading slides and PDFs, extracting the handwriting, drawing the pages, the interface and the tests |
 | **Swift** | The Mac app's window, menus and save dialogs |
-| **CSS** | The look of the interface, in light and dark mode |
+| **CSS** | The look of the interface |
 | **JavaScript** | A small script that updates the pages as you type |
 
-Main libraries: Streamlit, PyMuPDF, Pillow, NumPy, ReportLab and python-pptx. The project has 615 automated tests, and every change is tried on Windows, macOS, Linux, Chrome, Firefox and Safari's engine.
+Main libraries: Streamlit, PyMuPDF, Pillow, NumPy, ReportLab and python-pptx. The project has 630 automated tests, and every change is tried on Windows, macOS, Linux, Chrome, Firefox and Safari's engine.
 
 ## Features
 
@@ -210,7 +220,7 @@ Quality: pixels are stored losslessly, so graph labels stay as sharp as the orig
 python -m unittest discover -s tests
 ```
 
-The suite has 615 tests. On the author's machine, with private handwriting data and a real slide deck available, all of them run. On a fresh clone of this repository, 596 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a real completed template and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for templates saved by other tablets. `tests/whole_app/` uses the finished app in a real browser, the way a new user would.
+The suite has 630 tests. On the author's machine, with private handwriting data and a real slide deck available, all of them run. On a fresh clone of this repository, 611 run and pass and 19 are skipped, because they need private files (a real handwriting profile, a real completed template and a real deck) that are deliberately not published. Everything else uses generated synthetic inputs, including the tests for templates saved by other tablets. `tests/whole_app/` uses the finished app in a real browser, the way a new user would.
 
 ## Project layout
 
@@ -226,6 +236,7 @@ The suite has 615 tests. On the author's machine, with private handwriting data 
 | `blocks.py` | Structure of the notes text for the compact layout: tables, labels, groups, one-line rows |
 | `app.py`, `app_core.py` | Streamlit interface and its logic |
 | `style.css`, `live_text.js` | The look of the app, and the script that makes the pages follow your typing |
+| `mascot/`, `icon.png` | Stealth, the little jet: its drawings, and the app icon made from them |
 | `mac/` | The Mac app: window (Swift), server starter, icon and build script |
 | `desktop/` | The Windows and Linux apps: starter, build script and installer |
 | `web/` | The browser version |

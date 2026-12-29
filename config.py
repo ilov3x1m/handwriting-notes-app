@@ -405,3 +405,4 @@ APP_PREVIEW_DPI = 216           # 3 pixels per point: whole pixels, and sharp on
 APP_PROFILE_NAME_MAX = 32
 APP_WORKSPACE_ROOT = None           # None = <system temp folder>/handwriting_notes_app
 APP_STALE_WORKSPACE_HOURS = 24      # leftover job folders older than this are removed at start
+APP_MAX_TICKS = 24                  # pages shown as marks beside the page buttons; more would not fit
